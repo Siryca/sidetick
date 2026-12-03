@@ -1,0 +1,612 @@
+'use strict';
+
+const { app, BrowserWindow, Tray, Menu, globalShortcut, screen, nativeImage, ipcMain, nativeTheme } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const DEMO = process.env.SIDETICK_DEMO === '1';
+
+const { CH } = require('../shared/constants');
+const { ConfigStore } = require('./store/config');
+const { PanelWindow } = require('./windows/panelWindow');
+const { DetailWindow } = require('./windows/detailWindow');
+const { GroupsWindow } = require('./windows/groupsWindow');
+const { QuoteService } = require('./services/quoteService');
+const { DetailService } = require('./services/detailService');
+const { CaptureService } = require('./glass');
+const { LumaProbe } = require('./services/lumaProbe');
+const { normalize, marketFromClassify, guess } = require('./services/symbols');
+const em = require('./services/providers/eastmoney');
+
+// 防止窗口被判定为"被遮挡"而降帧
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.setAppUserModelId('com.sidetick.app');
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+
+let store;
+let panel;
+let detail;
+let groups;
+let quotes;
+let detailService;
+let capture;
+let luma;
+let tray = null;
+let leaveAt = 0;
+let cursorTimer = null;
+let lastFrame = null;
+
+function buildTrayIcon() {
+  const w = 16;
+  const h = 16;
+  const buf = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const on = x >= 7 && x <= 8 && y >= 3 && y <= 13;
+      buf[i] = 255;
+      buf[i + 1] = 255;
+      buf[i + 2] = 255;
+      buf[i + 3] = on ? 235 : 0;
+    }
+  }
+  return nativeImage.createFromBuffer(buf, { width: w, height: h });
+}
+
+function createTray() {
+  tray = new Tray(buildTrayIcon());
+  tray.setToolTip('SideTick · 侧影盯盘');
+  const rebuild = () => {
+    const pinned = store.get().behavior.pinned;
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: panel.state === 'hidden' ? '显示面板' : '隐藏面板', click: () => togglePanel() },
+      { label: pinned ? '取消钉住' : '钉住面板', click: () => setPinned(!pinned) },
+      { type: 'separator' },
+      { label: '设置…', click: () => openSettings() },
+      { label: '退出', click: () => { app.isQuitting = true; app.quit(); } }
+    ]));
+  };
+  rebuild();
+  tray.on('click', () => togglePanel());
+  tray.on('right-click', rebuild);
+}
+
+function isInside(p, b, pad = 2) {
+  return p.x >= b.x - pad && p.x <= b.x + b.width + pad && p.y >= b.y - pad && p.y <= b.y + b.height + pad;
+}
+
+function inHotzone(p) {
+  if (!panel.dock()) return false;
+  const b = panel.hiddenBounds();
+  return isInside(p, b, 2);
+}
+
+function startCursorWatch() {
+  if (cursorTimer) clearInterval(cursorTimer);
+  cursorTimer = setInterval(() => {
+    if (!panel || !panel.win || panel.win.isDestroyed()) return;
+    const p = screen.getCursorScreenPoint();
+    const cfg = store.get().behavior;
+
+    if (panel.state === 'hidden') {
+      // 刚拖到边上收起时，光标通常还停在热区里，给 600ms 冷却，避免又立刻弹回来
+      if (inHotzone(p) && Date.now() - panel.revealAt > 600) {
+        panel.show({ animate: true });
+        detail.close();
+      }
+      return;
+    }
+
+    if (panel.state === 'pinned') return;
+    // 自由摆放（未贴边）时常驻，不做自动收起
+    if (!panel.dock()) return;
+
+    const b = panel.win.getBounds();
+    const insidePanel = isInside(p, b);
+    const insideDetail = detail.isVisible() && isInside(p, detail.win.getBounds());
+    if (insidePanel || insideDetail || (Date.now() - panel.revealAt < 300)) {
+      leaveAt = 0;
+      return;
+    }
+    if (!leaveAt) leaveAt = Date.now();
+    if (Date.now() - leaveAt > cfg.autoHideDelay) {
+      leaveAt = 0;
+      detail.close();
+      panel.hide({ animate: true });
+    }
+  }, 120);
+}
+
+function togglePanel() {
+  if (!panel.win) return;
+  if (panel.state === 'hidden') {
+    panel.show({ animate: true, pinned: store.get().behavior.pinned });
+  } else {
+    detail.close();
+    panel.hide({ animate: true });
+  }
+}
+
+function setPinned(v) {
+  store.patch({ behavior: { pinned: !!v } });
+  panel.setPinned(!!v);
+  if (v) panel.show({ animate: true, pinned: true });
+  broadcastConfig();
+}
+
+function openSettings() {
+  if (panel.state === 'hidden') panel.show({ animate: true });
+  panel.send(CH.WINDOW_ACTION, 'open-settings');
+}
+
+/**
+ * 主题解析：theme = dark | light | system
+ * system 时按 Windows 应用主题实时解析，并把结果一起下发，
+ * 渲染层只认 resolvedTheme，避免各端各算一遍。
+ */
+function themeIsDark(theme) {
+  if (theme === 'light') return false;
+  if (theme === 'dark') return true;
+  return nativeTheme.shouldUseDarkColors;
+}
+
+function configPayload() {
+  const cfg = store.get();
+  const a = cfg.appearance || {};
+  return {
+    ...cfg,
+    appearance: {
+      ...a,
+      theme: a.theme || 'system',
+      resolvedTheme: themeIsDark(a.theme) ? 'dark' : 'light'
+    }
+  };
+}
+
+function broadcastConfig() {
+  const cfg = configPayload();
+  panel.send(CH.CONFIG_UPDATE, cfg);
+  detail.send(CH.CONFIG_UPDATE, cfg);
+  if (groups) groups.send(CH.CONFIG_UPDATE, cfg);
+}
+
+/** 系统深浅色变化时，跟随模式要立刻重绘 */
+function watchSystemTheme() {
+  nativeTheme.on('updated', () => {
+    const theme = store.get().appearance?.theme || 'system';
+    if (theme === 'system') broadcastConfig();
+  });
+}
+
+/**
+ * 开机自启
+ * ------------------------------------------------------------------
+ * 只有打包后的 exe 才注册（开发模式下注册的是 electron.exe，属于污染启动项）。
+ * 写入的是 HKCU\...\Run，键值指向 SideTick.exe 本体，不需要管理员权限。
+ * 返回真实生效状态，界面按返回值回显，避免开关和系统状态对不上。
+ */
+function applyLoginItem(enabled) {
+  const want = !!enabled;
+  if (!app.isPackaged) {
+    console.log('[login-item] dev mode, skip', want);
+    return want;
+  }
+  try {
+    // electron-builder 的 portable 版会带上这个变量，指向用户双击的那个 exe
+    const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    app.setLoginItemSettings({ openAtLogin: want, path: exe, args: [] });
+    return app.getLoginItemSettings({ path: exe }).openAtLogin;
+  } catch (e) {
+    console.log('[login-item] error', e.message);
+    return want;
+  }
+}
+
+function registerIpc() {
+  ipcMain.handle(CH.CONFIG_GET, () => configPayload());
+
+  // 配置写入的唯一入口：先落盘，再按受影响的模块做副作用，最后广播给所有窗口
+  ipcMain.handle(CH.CONFIG_SET, (_e, patch) => {
+    const before = store.get();
+    const next = store.patch(patch || {});
+    if (patch && patch.appearance && patch.appearance.width !== before.appearance.width) {
+      panel.resizeTo(next.appearance.width);
+      if (panel.state !== 'hidden') panel.show({ animate: false, pinned: next.behavior.pinned });
+    }
+    if (patch && patch.behavior && patch.behavior.pinned !== undefined) {
+      panel.setPinned(!!next.behavior.pinned);
+    }
+    if (patch && patch.behavior && patch.behavior.launchAtLogin !== undefined) {
+      // 以系统真实状态为准回写，避免界面开关和注册表不一致
+      const real = applyLoginItem(next.behavior.launchAtLogin);
+      if (real !== next.behavior.launchAtLogin) store.patch({ behavior: { launchAtLogin: real } });
+    }
+    if (patch && patch.behavior && patch.behavior.pollInterval !== undefined) {
+      quotes.schedule(0);
+    }
+    if (patch && patch.appearance && patch.appearance.blur !== undefined) syncCapture();
+    broadcastConfig();
+    return configPayload();
+  });
+
+  ipcMain.handle(CH.QUOTES_SNAPSHOT, () => quotes.getSnapshot());
+  ipcMain.handle(CH.QUOTES_REQUEST, async () => {
+    await quotes.refresh({ broadcastAll: true });
+    return quotes.getSnapshot();
+  });
+
+  ipcMain.handle(CH.GROUPS_OPEN, () => groups.open(panel.win.getBounds()));
+  ipcMain.handle(CH.GROUPS_CLOSE, () => { groups.close(); return true; });
+
+  ipcMain.handle(CH.DETAIL_OPEN, async (_e, payload) => {
+    const raw = payload && payload.item;
+    if (!raw) return null;
+    const item = normalize(raw);
+    const b = panel.win.getBounds();
+    const anchor = payload.anchor
+      ? { x: b.x + payload.anchor.x, y: b.y + payload.anchor.y }
+      : null;
+    detail.open(item, anchor, b);
+    return { id: item.id };
+  });
+
+  ipcMain.handle(CH.DETAIL_CLOSE, () => {
+    detail.close();
+    return true;
+  });
+
+  ipcMain.handle('detail:context', () => {
+    console.log('[detail:context]', detail.currentItem ? detail.currentItem.id : 'none', !!detail.win);
+    return detail.context();
+  });
+  ipcMain.handle('glass:last', () => lastFrame);
+  ipcMain.handle('panel:bounds', () => panel.bounds());
+
+  ipcMain.handle(CH.DETAIL_REQUEST, async (_e, payload) => {
+    const raw = payload && payload.item;
+    if (!raw) return null;
+    const item = normalize(raw);
+    const period = payload.period || 'trend';
+    try {
+      const data = await detailService.load(item, period);
+      const out = { id: item.id, period, ...data, pricePrecision: item.pricePrecision };
+      detail.send(CH.DETAIL_DATA, out);
+      return out;
+    } catch (e) {
+      const out = { id: item.id, period, type: 'error', message: e.message };
+      detail.send(CH.DETAIL_DATA, out);
+      return out;
+    }
+  });
+
+  ipcMain.handle(CH.SEARCH, async (_e, keyword) => {
+    const kw = String(keyword || '').trim();
+    if (!kw) return [];
+    try {
+      const rows = await em.search(kw, 8);
+      return rows.map((r) => ({
+        code: r.code,
+        name: r.name,
+        market: marketFromClassify(r.classify),
+        exchange: r.exchange,
+        emSecid: r.emSecid
+      }));
+    } catch {
+      const g = guess(kw);
+      return g ? [{ code: g.code, name: g.name, market: g.market, exchange: '', emSecid: g.emSecid }] : [];
+    }
+  });
+
+  ipcMain.handle(CH.WINDOW_ACTION, (_e, type, payload) => {
+    switch (type) {
+      case 'hide':
+        detail.close();
+        panel.hide({ animate: true });
+        break;
+      case 'resize':
+        if (payload) panel.resizeTo(payload.width, payload.height);
+        break;
+      case 'pin':
+        setPinned(!store.get().behavior.pinned);
+        break;
+      case 'open-settings':
+        openSettings();
+        break;
+      case 'quit':
+        app.isQuitting = true;
+        app.quit();
+        break;
+      case 'refresh':
+        quotes.refresh({ broadcastAll: true });
+        break;
+      default:
+        break;
+    }
+    return true;
+  });
+}
+
+function registerShortcuts() {
+  // 逐组尝试，避开被其它软件注册的组合
+  const toggleKeys = ['Control+Alt+Shift+S', 'Control+Alt+Shift+M', 'Control+Alt+Shift+F9'];
+  const pinKeys = ['Control+Alt+Shift+P', 'Control+Alt+Shift+K', 'Control+Alt+Shift+F10'];
+
+  let toggleKey = null;
+  for (const k of toggleKeys) {
+    if (globalShortcut.register(k, () => togglePanel())) { toggleKey = k; break; }
+  }
+  let pinKey = null;
+  for (const k of pinKeys) {
+    if (globalShortcut.register(k, () => setPinned(!store.get().behavior.pinned))) { pinKey = k; break; }
+  }
+
+  store.patch({ shortcuts: { toggle: toggleKey, pin: pinKey } });
+  if (!toggleKey) console.warn('[shortcut] 显示/隐藏快捷键全部被占用');
+  if (!pinKey) console.warn('[shortcut] 钉住快捷键全部被占用');
+  console.log('[shortcut] toggle=' + (toggleKey || 'none') + ' pin=' + (pinKey || 'none'));
+}
+
+/** 模糊度 >= 5 才启用抓屏磨砂；0 附近保持「实时透明」，不抓屏 */
+function blurEnabled() {
+  return (store.get().appearance.blur ?? 0) >= 5;
+}
+
+/** 磨砂要采样桌面，模糊度 ≥ 5 才抓屏 */
+function syncCapture() {
+  const idle = panel.state === 'hidden' && !detail.isVisible();
+  if (idle) {
+    if (capture.running) capture.stop();
+    return;
+  }
+  if (blurEnabled()) {
+    if (!capture.running) startCapture();
+  } else if (capture.running) {
+    capture.stop();
+  }
+}
+
+/** 背景亮度采样：面板可见时才有意义；只给文字定深浅，不参与绘制 */
+function syncLuma() {
+  const idle = panel.state === 'hidden' || (panel.win && !panel.win.isVisible());
+  if (idle) {
+    if (luma.running) luma.stop();
+    return;
+  }
+  if (!luma.running) {
+    luma.start(
+      () => {
+        const b = panel.bounds();
+        if (!b) return null;
+        return { bounds: b, display: panel.display() };
+      },
+      (payload) => {
+        if (DEMO) return; // 演示里用合成曲线，避免被真实桌面覆盖
+        panel.send(CH.INK_LUMA, payload);
+      },
+      1600
+    );
+  }
+}
+
+function startCapture() {
+  capture.start(
+    () => panel.display(),
+    (frame) => {
+      lastFrame = frame;
+      if (DEMO) {
+        const p = path.join(app.getPath('userData'), 'shots', 'frame.jpg');
+        try { fs.writeFileSync(p, Buffer.from(frame.dataUrl.split(',')[1], 'base64')); } catch { /* ignore */ }
+      }
+      panel.send('glass:frame', frame);
+      if (detail.isVisible()) detail.send('glass:frame', frame);
+    },
+    1000
+  );
+}
+
+app.whenReady().then(async () => {
+  store = new ConfigStore(app.getPath('userData'));
+  panel = new PanelWindow({ store });
+  detail = new DetailWindow({ store });
+  groups = new GroupsWindow({ store });
+  detailService = new DetailService();
+  capture = new CaptureService();
+  luma = new LumaProbe();
+
+  watchSystemTheme();
+
+  panel.create();
+  panel.win.webContents.on('console-message', (_e, level, message, line, source) => {
+    console.log('[renderer]', level, message, `${source}:${line}`);
+  });
+  panel.win.webContents.on('preload-error', (_e, p, err) => {
+    console.log('[preload-error]', p, err && err.message);
+  });
+  panel.win.once('ready-to-show', () => {
+    panel.win.showInactive();
+    if (store.get().behavior.pinned) {
+      panel.show({ animate: false, pinned: true });
+    } else {
+      panel.hide({ animate: false });
+    }
+    panel.send(CH.CONFIG_UPDATE, configPayload());
+    if (DEMO) runDemo();
+  });
+
+  quotes = new QuoteService({
+    store,
+    onUpdate: (payload) => {
+      if (payload.type === 'quotes') panel.send(CH.QUOTES_UPDATE, payload.list);
+      else if (payload.type === 'status') panel.send(CH.QUOTES_UPDATE, { status: payload });
+    }
+  });
+
+  registerIpc();
+  createTray();
+  registerShortcuts();
+  startCursorWatch();
+  quotes.start();
+  // 启动时只做"补注册"：配置说要自启、但注册表里没有（比如 exe 挪过位置），就重写一次
+  if (app.isPackaged && store.get().behavior.launchAtLogin) applyLoginItem(true);
+
+  screen.on('display-removed', () => panel.realign(false));
+  screen.on('display-added', () => panel.realign(false));
+
+  // 面板与详情窗默认实时透明；只有把模糊度拉起来才启动抓屏做磨砂
+  const origShow = panel.show.bind(panel);
+  panel.show = (opts) => {
+    origShow(opts);
+    syncCapture();
+    setTimeout(syncLuma, 350);
+  };
+  const origHide = panel.hide.bind(panel);
+  panel.hide = (opts) => {
+    origHide(opts);
+    setTimeout(syncCapture, 400);
+    setTimeout(syncLuma, 400);
+  };
+});
+
+app.on('second-instance', () => {
+  if (panel && panel.win) panel.show({ animate: true });
+});
+
+app.on('window-all-closed', () => {
+  // 托盘常驻，不随窗口关闭退出
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  if (capture) capture.stop();
+  if (luma) luma.stop();
+  if (cursorTimer) clearInterval(cursorTimer);
+  if (tray) tray.destroy();
+});
+
+/** 自检模式：展开面板、截取自身渲染结果、打开详情再截一张，然后退出 */
+async function runDemo() {
+  const out = path.join(app.getPath('userData'), 'shots');
+  fs.mkdirSync(out, { recursive: true });
+  try {
+    panel.show({ animate: false, pinned: true });
+    await new Promise((r) => setTimeout(r, 4500));
+    // 演示用一条合成亮度曲线（上亮下暗），用于验收"文字翻深浅"；
+    // 真实探针仍跑一次并打点，确认这台机器能采到桌面亮度
+    if (DEMO) {
+      const rows = [];
+      for (let i = 0; i < 96; i++) rows.push(i < 26 ? 236 : i < 40 ? 168 : i < 54 ? 84 : 16);
+      let demoRows = rows;
+      // 可以指定一条真实亮度曲线（JSON: {rows:[...]}），用来对着真实壁纸截图验收
+      const lumaFile = process.env.SIDETICK_DEMO_LUMA;
+      if (lumaFile) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(lumaFile, 'utf8'));
+          if (Array.isArray(parsed.rows) && parsed.rows.length) demoRows = parsed.rows;
+        } catch (e) {
+          console.log('LUMA FILE ERR', e.message);
+        }
+      }
+      panel.send(CH.INK_LUMA, { rows: demoRows });
+      await new Promise((r) => setTimeout(r, 400));
+      try {
+        const probe = await luma.sample(panel.bounds(), panel.display());
+        const avg = probe ? Math.round(probe.rows.reduce((a, c) => a + c, 0) / probe.rows.length) : null;
+        console.log('LUMA REAL', avg);
+      } catch (e) {
+        console.log('LUMA ERR', e.message);
+      }
+    }
+    const info = await panel.win.webContents.executeJavaScript(
+      "JSON.stringify({hasApi: !!window.sideTick, cards: document.querySelectorAll('.card').length, count: document.getElementById('count').textContent, err: window.__err || null, bg: window.__bg || null, inks: [...document.querySelectorAll('.card')].map(c => c.dataset.ink || '-').join(',')})"
+    );
+    console.log('PANEL INFO', info);
+    const img = await panel.win.webContents.capturePage();
+    fs.writeFileSync(path.join(out, 'panel.png'), img.toPNG());
+    console.log('SHOT panel', path.join(out, 'panel.png'));
+
+    // 移到屏幕左侧亮色区域，验证毛玻璃在浅底上的表现
+    panel.win.setBounds({ x: 180, y: 300 });
+    await new Promise((r) => setTimeout(r, 1800));
+    const imgGlass = await panel.win.webContents.capturePage();
+    fs.writeFileSync(path.join(out, 'panel-glass.png'), imgGlass.toPNG());
+    console.log('SHOT panel-glass', path.join(out, 'panel-glass.png'));
+    panel.show({ animate: false, pinned: true });
+    await new Promise((r) => setTimeout(r, 1200));
+
+    await panel.win.webContents.executeJavaScript(
+      "document.querySelector('.card') && document.querySelector('.card').click()"
+    );
+    await new Promise((r) => setTimeout(r, 4500));
+    if (detail.win) {
+      const dinfo = await detail.win.webContents.executeJavaScript(
+        "JSON.stringify({err: window.__err || null, item: window.__item || null, ctx: window.__ctx || null, probe: window.__probe || null})"
+      );
+      console.log('DETAIL INFO', dinfo);
+      const img2 = await detail.win.webContents.capturePage();
+      fs.writeFileSync(path.join(out, 'detail.png'), img2.toPNG());
+      console.log('SHOT detail', path.join(out, 'detail.png'));
+
+      // 逐个周期截图，验证各周期数据链路
+      for (const p of ['m60', 'm120', 'day', 'week', 'month']) {
+        await detail.win.webContents.executeJavaScript(
+          `document.querySelector('[data-period="${p}"]').click()`
+        );
+        await new Promise((r) => setTimeout(r, 2400));
+        const pinfo = await detail.win.webContents.executeJavaScript(
+          "JSON.stringify({p: window.__lastPeriod || null, err: window.__lastErr || null, bars: window.__lastBars || null})"
+        );
+        console.log('PERIOD', p, pinfo);
+        const ip = await detail.win.webContents.capturePage();
+        fs.writeFileSync(path.join(out, `detail-${p}.png`), ip.toPNG());
+      }
+    }
+
+    await panel.win.webContents.executeJavaScript(
+      "document.getElementById('btn-settings').click()"
+    );
+    await new Promise((r) => setTimeout(r, 600));
+    const img3 = await panel.win.webContents.capturePage();
+    fs.writeFileSync(path.join(out, 'settings.png'), img3.toPNG());
+    console.log('SHOT settings', path.join(out, 'settings.png'));
+
+    // 分组管理窗口（只截图，不改数据）
+    try {
+      groups.open(panel.win.getBounds());
+      await new Promise((r) => setTimeout(r, 1500));
+      const imgG = await groups.win.webContents.capturePage();
+      fs.writeFileSync(path.join(out, 'groups.png'), imgG.toPNG());
+      console.log('SHOT groups', path.join(out, 'groups.png'));
+      groups.close();
+    } catch (e) {
+      console.log('GROUPS ERR', e.message);
+    }
+
+    // 添加自选回归（会改动自选清单，默认不跑）：SIDETICK_DEMO_ADD=1
+    if (process.env.SIDETICK_DEMO_ADD === '1') {
+      await panel.win.webContents.executeJavaScript("document.querySelector('[data-close]').click()");
+      await new Promise((r) => setTimeout(r, 700));
+      await panel.win.webContents.executeJavaScript("document.getElementById('btn-add').click()");
+      await new Promise((r) => setTimeout(r, 700));
+      await panel.win.webContents.executeJavaScript(
+        "(() => { const el = document.getElementById('search-input'); el.value = '平安银行'; el.dispatchEvent(new Event('input', { bubbles: true })); })()"
+      );
+      await new Promise((r) => setTimeout(r, 1800));
+      await panel.win.webContents.executeJavaScript(
+        "document.querySelector('.res:not(.done)') && document.querySelector('.res:not(.done)').click()"
+      );
+      await new Promise((r) => setTimeout(r, 1600));
+      console.log('AFTER ADD bounds', JSON.stringify(panel.win.getBounds()));
+      const imgAdd = await panel.win.webContents.capturePage();
+      fs.writeFileSync(path.join(out, 'add-after.png'), imgAdd.toPNG());
+      console.log('SHOT add-after', path.join(out, 'add-after.png'));
+    }
+  } catch (e) {
+    console.log('DEMO ERR', e.message, e.stack);
+  }
+  setTimeout(() => {
+    app.isQuitting = true;
+    app.quit();
+  }, 600);
+}

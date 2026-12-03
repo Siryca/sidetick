@@ -1,0 +1,192 @@
+/* 分组管理窗口：与面板同一套透明玻璃语言，但要有纸面读字 */
+.root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  overflow: clip;
+  background: transparent;
+}
+
+.tint {
+  position: absolute;
+  inset: 0;
+  background: rgba(18, 20, 26, 0.72);
+  backdrop-filter: blur(20px);
+}
+
+.g-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 8px;
+}
+
+.g-title {
+  font-family: var(--font-cn);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.spacer { flex: 1; }
+
+.icon {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.icon:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
+
+.tabs {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar { height: 0; }
+
+.tab {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  font-family: var(--font-cn);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab.on {
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tab .n {
+  font-family: var(--font-num);
+  font-size: 10px;
+  opacity: 0.62;
+  margin-left: 4px;
+}
+
+.g-bar {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 8px;
+}
+
+.g-name {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
+  font-family: var(--font-cn);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.g-name::placeholder { color: var(--text-tertiary); }
+
+.btn {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-primary);
+  font-family: var(--font-cn);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.btn:hover { background: rgba(255, 255, 255, 0.22); }
+.btn.ghost { background: rgba(255, 255, 255, 0.14); color: var(--text-primary); }
+.btn.danger { background: rgba(255, 86, 86, 0.16); color: #ff8a8a; }
+
+.g-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  scrollbar-width: none;
+}
+
+.g-list::-webkit-scrollbar { width: 0; }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px;
+  margin: 0 4px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.row .nm {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-cn);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.row .cd {
+  font-family: var(--font-num);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.row .kill {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.row .kill:hover { background: rgba(255, 86, 86, 0.18); color: #ff8a8a; }
+
+.g-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px 12px;
+  font-family: var(--font-cn);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.hint { opacity: 0.7; }

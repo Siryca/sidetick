@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-scheme="red-up">
+<head>
+<meta charset="UTF-8" />
+<title>SideTick Detail</title>
+<link rel="stylesheet" href="../styles/tokens.css" />
+<link rel="stylesheet" href="../styles/base.css" />
+<link rel="stylesheet" href="detail.css" />
+</head>
+<body>
+<div class="root">
+  <div class="bg" id="bg"></div>
+  <div class="tint"></div>
+  <div class="sheen"></div>
+
+  <div class="content">
+    <header class="d-head">
+      <div class="d-title">
+        <span class="n" id="d-name">—</span>
+        <span class="c num" id="d-code"></span>
+        <span class="x" id="d-close">×</span>
+      </div>
+      <div class="d-price">
+        <span class="big num" id="d-price">—</span>
+        <span class="num" id="d-change">—</span>
+        <span class="num" id="d-pct">—</span>
+      </div>
+      <div class="d-sub num">
+        <span id="d-high">高 —</span>
+        <span id="d-low">低 —</span>
+        <span id="d-amount">额 —</span>
+      </div>
+    </header>
+
+    <div class="tabs" id="tabs">
+      <button data-period="trend" class="on">分时</button>
+      <button data-period="m60">60分</button>
+      <button data-period="m120">120分</button>
+      <button data-period="day">日K</button>
+      <button data-period="week">周K</button>
+      <button data-period="month">月K</button>
+    </div>
+
+    <div class="chart-area">
+      <div class="trend-wrap" id="trend-wrap">
+        <canvas id="trend-canvas"></canvas>
+      </div>
+      <div class="kline-wrap" id="kline-wrap" hidden></div>
+    </div>
+
+    <div class="sub-head" id="sub-head">
+      <button data-ind="MACD" class="on">MACD</button>
+      <button data-ind="KDJ">KDJ</button>
+      <button data-ind="VOL">VOL</button>
+      <button data-ind="RSI">RSI</button>
+      <button data-ind="BOLL" title="布林带叠加在主图，仅 K 线周期可用">BOLL</button>
+      <span class="num" id="sub-val"></span>
+    </div>
+    <div class="sub-area" id="sub-area">
+      <canvas id="sub-canvas"></canvas>
+    </div>
+
+    <div class="loading" id="loading" hidden><i></i><i></i><i></i></div>
+  </div>
+</div>
+<script src="../vendor/klinecharts.min.js"></script>
+<script type="module" src="detail.js"></script>
+</body>
+</html>

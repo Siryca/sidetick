@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-scheme="red-up">
+<head>
+<meta charset="UTF-8" />
+<title>SideTick</title>
+<link rel="stylesheet" href="../styles/tokens.css" />
+<link rel="stylesheet" href="../styles/base.css" />
+<link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+<div class="root" id="root">
+  <div class="bg" id="bg"></div>
+  <div class="tint"></div>
+  <div class="sheen"></div>
+
+  <div class="grip" id="grip"><span class="grip-line"></span></div>
+
+  <div class="content" id="content">
+    <header class="p-head">
+      <span class="clock num" id="clock">--:--:--</span>
+      <span class="status" id="status"><i class="dot"></i><em id="status-text">实时</em></span>
+      <span class="spacer"></span>
+      <button class="icon" id="btn-settings" title="设置">⚙</button>
+      <button class="icon" id="btn-collapse" title="收起">—</button>
+    </header>
+
+    <nav class="groups" id="groups"></nav>
+
+    <main class="p-body">
+      <div class="list" id="list"></div>
+      <div class="empty" id="empty" hidden>
+        <p>还没有自选</p>
+        <p class="sub">点下方「添加自选」开始</p>
+      </div>
+    </main>
+
+    <footer class="p-foot">
+      <button class="foot-btn" id="btn-add">＋ 添加自选</button>
+      <span class="count" id="count">0 个标的</span>
+    </footer>
+  </div>
+
+  <!-- 设置 -->
+  <section class="sheet" id="sheet-settings">
+    <div class="sheet-head"><button class="back" data-close>←</button><span>设置</span><span class="ver">v0.2.5</span></div>
+    <div class="sheet-body">
+      <div class="group">外观</div>
+      <div class="field range"><label>透明度</label><span class="val num" id="v-opacity">45%</span><input type="range" id="r-opacity" min="0" max="100" step="1" /></div>
+      <div class="field range"><label>模糊度</label><span class="val num" id="v-blur">0</span><input type="range" id="r-blur" min="0" max="100" step="1" /></div>
+      <div class="field"><label>主题</label>
+        <select id="s-theme">
+          <option value="system">跟随系统</option>
+          <option value="dark">深色（黑）</option>
+          <option value="light">浅色（白）</option>
+        </select>
+      </div>
+      <div class="field"><label>涨跌配色</label>
+        <select id="s-scheme"><option value="red-up">红涨绿跌</option><option value="green-up">绿涨红跌</option></select>
+      </div>
+      <div class="field"><label>卡片密度</label>
+        <select id="s-density"><option value="compact">紧凑</option><option value="standard">标准</option><option value="comfort">舒适</option></select>
+      </div>
+      <div class="field"><label>涨跌闪烁</label><div class="switch" id="sw-flash"><i></i></div></div>
+
+      <div class="group">行为</div>
+      <div class="field range"><label>刷新频率</label><span class="val num" id="v-poll">1.5s</span><input type="range" id="r-poll" min="1" max="5" step="0.5" /></div>
+      <div class="field range"><label>自动收起</label><span class="val num" id="v-hide">900ms</span><input type="range" id="r-hide" min="300" max="3000" step="100" /></div>
+      <div class="field"><label>钉住面板</label><div class="switch" id="sw-pin"><i></i></div></div>
+      <div class="field"><label>开机自启</label><div class="switch" id="sw-login"><i></i></div></div>
+
+      <div class="group">数据</div>
+      <div class="field"><label>自选数量</label><span class="val num" id="v-count">0</span></div>
+      <div class="field"><label>数据源</label><span class="val ok">腾讯 · 新浪 · 东财</span></div>
+      <div class="field"><label>毛玻璃</label><span class="val" id="v-glass">环境模糊</span></div>
+
+      <div class="sheet-foot">
+        <button class="btn" id="btn-export">导出配置</button>
+        <button class="btn" id="btn-quit">退出</button>
+      </div>
+      <div class="about">数据来自公开接口，可能有延迟，仅供参考。</div>
+    </div>
+  </section>
+
+  <!-- 添加自选 -->
+  <section class="sheet" id="sheet-add">
+    <div class="sheet-head"><button class="back" data-close>←</button><span>添加自选</span></div>
+    <div class="search-wrap">
+      <input class="search-input num" id="search-input" placeholder="输入代码 / 名称 / 拼音" autocomplete="off" />
+    </div>
+    <div class="results" id="results"></div>
+  </section>
+
+  <div class="ctxmenu" id="ctxmenu"><button id="ctx-del">删除自选</button></div>
+</div>
+<script type="module" src="panel.js"></script>
+</body>
+</html>

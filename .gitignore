@@ -1,0 +1,17 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.log
+electron-*.zip
+debug.log
+
+# 系统与编辑器
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# 运行时产物（配置、截图、缓存）
+tmp/
+*.png.bak

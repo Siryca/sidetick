@@ -1,0 +1,107 @@
+'use strict';
+
+/** 常见指数（用于区分 000001 这类与个股同码的标的） */
+const KNOWN_INDEX = {
+  '000001': '上证指数',
+  '000016': '上证50',
+  '000300': '沪深300',
+  '000688': '科创50',
+  '000852': '中证1000',
+  '000905': '中证500',
+  '399001': '深证成指',
+  '399005': '中小100',
+  '399006': '创业板指',
+  '399300': '沪深300'
+};
+
+function isShanghai(code, market) {
+  if (market === 'index') return !String(code).startsWith('399');
+  return /^[69]/.test(code);
+}
+
+function isBeijing(code) {
+  return /^[48]/.test(String(code));
+}
+
+/** 期货代码：rb → RB0（主力连续），rb2612 → RB2612 */
+function futuresSymbol(raw) {
+  let c = String(raw || '').trim().toUpperCase().replace(/^NF_/, '');
+  if (/^[A-Z]+$/.test(c)) c += '0';
+  return c;
+}
+
+/**
+ * 把 { market, code, name } 归一成完整描述
+ * @returns {{id,market,code,name,tencent,emSecid,sinaSymbol,pricePrecision}}
+ */
+function normalize(item) {
+  const market = item.market === 'index' || item.market === 'futures' ? item.market : 'stock';
+  const code = String(item.code || '').trim();
+  let name = item.name || '';
+  if (!name && market === 'index') name = KNOWN_INDEX[code] || '';
+
+  let tencent = null;
+  let emSecid = item.emSecid || null;
+  let sinaSymbol = null;
+
+  if (market === 'futures') {
+    sinaSymbol = futuresSymbol(code);
+  } else {
+    const prefix = isBeijing(code) ? 'bj' : isShanghai(code, market) ? 'sh' : 'sz';
+    tencent = prefix + code;
+    emSecid = `${prefix === 'sh' ? 1 : 0}.${code}`;
+  }
+
+  const pricePrecision = market === 'futures' ? 1 : market === 'index' ? 2 : 2;
+
+  return {
+    id: `${market}:${sinaSymbol || code}`,
+    market,
+    code: sinaSymbol || code,
+    name,
+    tencent,
+    emSecid,
+    sinaSymbol,
+    pricePrecision
+  };
+}
+
+/** 从任意输入猜一个标的（手动输入代码时的兜底） */
+function guess(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (/^[a-zA-Z]/.test(s)) {
+    return normalize({ market: 'futures', code: s, name: s.toUpperCase() });
+  }
+  const digits = s.replace(/(sh|sz|bj)/i, '');
+  if (!/^\d{6}$/.test(digits)) return null;
+  if (KNOWN_INDEX[digits] && /^(sh)/i.test(s)) {
+    return normalize({ market: 'index', code: digits, name: KNOWN_INDEX[digits] });
+  }
+  return normalize({ market: 'stock', code: digits, name: digits });
+}
+
+/** 东财搜索结果的 Classify → market */
+function marketFromClassify(classify) {
+  const c = String(classify || '');
+  if (/Futures|期货/.test(c)) return 'futures';
+  if (/Index|指数/.test(c)) return 'index';
+  return 'stock';
+}
+
+/** 按当前时间判断 A 股/期货是否处于交易时段 */
+function marketPhase(now = new Date()) {
+  const day = now.getDay();
+  if (day === 0 || day === 6) return 'closed';
+  const hm = now.getHours() * 60 + now.getMinutes();
+  if (hm >= 555 && hm <= 570) return 'auction';        // 09:15-09:30 集合竞价
+  if (hm >= 570 && hm <= 690) return 'trading';        // 09:30-11:30
+  if (hm > 690 && hm < 780) return 'lunch';            // 11:30-13:00
+  if (hm >= 780 && hm <= 900) return 'trading';        // 13:00-15:00
+  if (hm > 900 && hm < 1260) return 'after';           // 15:00-21:00
+  if (hm >= 1260 && hm <= 1380) return 'night';        // 21:00-23:00 夜盘
+  if (hm > 1380 || hm < 555) return 'after';
+  return 'after';
+}
+
+module.exports = { normalize, guess, futuresSymbol, marketFromClassify, marketPhase, KNOWN_INDEX };

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<title>SideTick · 分组管理</title>
+<link rel="stylesheet" href="../styles/tokens.css" />
+<link rel="stylesheet" href="../styles/base.css" />
+<link rel="stylesheet" href="groups.css" />
+</head>
+<body>
+<div class="root" id="root">
+  <div class="tint"></div>
+  <header class="g-head">
+    <span class="g-title">分组管理</span>
+    <span class="spacer"></span>
+    <button class="icon" id="g-close" title="关闭">×</button>
+  </header>
+
+  <div class="tabs" id="g-tabs"></div>
+
+  <div class="g-bar">
+    <input class="g-name" id="g-name" maxlength="12" placeholder="新分组名" />
+    <button class="btn" id="g-do">新建</button>
+    <button class="btn ghost" id="g-rename">重命名</button>
+    <button class="btn danger" id="g-del">删除</button>
+  </div>
+
+  <div class="g-list" id="g-list"></div>
+
+  <footer class="g-foot">
+    <span id="g-count">0 个自选</span>
+    <span class="hint">点右侧 × 从本组删除</span>
+  </footer>
+</div>
+<script type="module" src="groups.js"></script>
+</body>
+</html>

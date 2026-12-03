@@ -1,0 +1,67 @@
+:root {
+  --bg-base: #0E1114;
+  --tint-rgb: 14, 17, 20;
+
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-active: rgba(255, 255, 255, 0.10);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-soft: rgba(255, 255, 255, 0.075);
+  --track: rgba(255, 255, 255, 0.16);
+
+  --text-primary: #E9EBEE;
+  --text-secondary: #A2A9B2;
+  --text-tertiary: #838A93;
+
+  --up: #F0565C;
+  --down: #2FA36B;
+  --flat: #9AA0A6;
+  --accent: #5B8DEF;
+
+  /* 苹果液态玻璃：大圆角 + 亮描边 + 斜向液面高光 + 扩散阴影 */
+  --radius-panel: 24px;
+  --radius-card: 18px;
+  --glass-ring: rgba(255, 255, 255, 0.15);
+  --glass-top: rgba(255, 255, 255, 0.26);
+  --glass-shadow: 0 16px 44px rgba(0, 0, 0, 0.30);
+
+  /* 深色：几乎无色底，靠白描边和光斑撑出玻璃厚度 */
+  --card-bg: rgba(255, 255, 255, 0.11);
+  --card-ring: rgba(255, 255, 255, 0.38);
+  --card-hover: rgba(255, 255, 255, 0.18);
+  --card-shadow: 0 6px 18px rgba(0, 0, 0, 0.44), 0 1px 3px rgba(0, 0, 0, 0.30);
+  --card-sheen: rgba(255, 255, 255, 0.44);
+  --card-inner-dark: rgba(0, 0, 0, 0.30);
+
+  --font-cn: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-num: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+
+[data-scheme="green-up"] {
+  --up: #2FA36B;
+  --down: #F0565C;
+}
+
+[data-theme="light"] {
+  --bg-base: #F2F3F5;
+  --tint-rgb: 255, 255, 255;
+  --surface-hover: rgba(0, 0, 0, 0.05);
+  --surface-active: rgba(0, 0, 0, 0.09);
+  --line: rgba(0, 0, 0, 0.10);
+  --line-soft: rgba(0, 0, 0, 0.05);
+  --track: rgba(0, 0, 0, 0.14);
+  --text-primary: #16181C;
+  --text-secondary: #464C55;
+  --text-tertiary: #646B74;
+
+  --glass-ring: rgba(0, 0, 0, 0.07);
+  --glass-top: rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 16px 44px rgba(0, 0, 0, 0.16);
+
+  /* 浅色：3 成白让壁纸颜色透上来，白描边 + 亮光斑 */
+  --card-bg: rgba(255, 255, 255, 0.22);
+  --card-ring: rgba(0, 0, 0, 0.20);
+  --card-hover: rgba(255, 255, 255, 0.34);
+  --card-shadow: 0 4px 14px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --card-sheen: rgba(255, 255, 255, 0.72);
+  --card-inner-dark: rgba(0, 0, 0, 0.14);
+}

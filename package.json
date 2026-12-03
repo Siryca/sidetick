@@ -1,0 +1,22 @@
+{
+  "name": "sidetick",
+  "productName": "SideTick",
+  "version": "0.2.5",
+  "description": "SideTick — 侧边静默盯盘：吸附屏幕边缘、可一键隐身的极简行情面板",
+  "main": "src/main/main.js",
+  "author": "workspace",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "pack": "pwsh -NoProfile -File scripts/pack.ps1",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "latest"
+  },
+  "dependencies": {
+    "klinecharts": "9.8.12"
+  }
+}
