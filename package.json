@@ -4,8 +4,16 @@
   "version": "0.2.5",
   "description": "SideTick — 侧边静默盯盘：吸附屏幕边缘、可一键隐身的极简行情面板",
   "main": "src/main/main.js",
-  "author": "workspace",
+  "author": "Siryca",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Siryca/sidetick.git"
+  },
+  "homepage": "https://github.com/Siryca/sidetick#readme",
+  "bugs": {
+    "url": "https://github.com/Siryca/sidetick/issues"
+  },
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",

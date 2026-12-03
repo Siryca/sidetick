@@ -448,8 +448,8 @@ app.whenReady().then(async () => {
   registerShortcuts();
   startCursorWatch();
   quotes.start();
-  // 启动时只做"补注册"：配置说要自启、但注册表里没有（比如 exe 挪过位置），就重写一次
-  if (app.isPackaged && store.get().behavior.launchAtLogin) applyLoginItem(true);
+  // 启动时对齐一次：配置说要自启就补写（exe 可能挪过位置），配置说不要就清掉残留项
+  if (app.isPackaged) applyLoginItem(!!store.get().behavior.launchAtLogin);
 
   screen.on('display-removed', () => panel.realign(false));
   screen.on('display-added', () => panel.realign(false));
