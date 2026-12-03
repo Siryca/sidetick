@@ -15,3 +15,6 @@ Desktop.ini
 # 运行时产物（配置、截图、缓存）
 tmp/
 *.png.bak
+
+# Release 打包产物（zip 只上传到 GitHub Releases，不进仓库）
+release/

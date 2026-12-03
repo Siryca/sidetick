@@ -8,6 +8,7 @@
 ![平台](https://img.shields.io/badge/platform-Windows%20x64-0078d6)
 ![运行时](https://img.shields.io/badge/Electron-45-47848f)
 ![License](https://img.shields.io/badge/license-MIT-green)
+![Release](https://img.shields.io/github/v/release/Siryca/sidetick?color=2ea44f)
 
 > **本项目从第一行代码到最后一次打包，全部由 AI 完成。**
 > 需求澄清、视觉方案取舍、代码实现、踩坑排查、文档撰写、打包发布都由 AI 代理与用户对话推进，用户负责提需求、验收和拍板。仓库内所有代码、注释与文档均为 AI 产出，未经人工逐行重写；遇到问题请按 Issue 反馈，AI 会继续维护。
@@ -45,6 +46,8 @@ npm run pack       # 产物：dist\SideTick-win32-x64\SideTick.exe
 ```
 
 双击 `SideTick.exe` 即可运行，不需要 Node 环境。
+
+**直接下载（只想用、不想构建）**：到 [Releases](https://github.com/Siryca/sidetick/releases/latest) 取 `SideTick-v0.2.5-win32-x64.zip`，解压即用，附 `SHA256SUMS.txt` 校验。
 
 **自检模式（开发用）**
 
