@@ -131,10 +131,16 @@ class PanelWindow {
         preload: path.join(__dirname, '..', '..', 'preload', 'preload.js'),
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: true,
         backgroundThrottling: false,
         spellcheck: false
       }
     });
+
+    // 面板只加载本地页面，不允许被导航走或弹新窗
+    this.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    this.win.webContents.on('will-navigate', (e) => e.preventDefault());
+    this.win.webContents.on('will-attach-webview', (e) => e.preventDefault());
 
     this.win.setAlwaysOnTop(true, 'floating');
     // 让窗口不被任何屏幕捕获/录制拍到，同时也保证截图背景里没有自己

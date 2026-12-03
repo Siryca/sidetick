@@ -1,4 +1,4 @@
-import { $, itemId, applyTheme, fmtPrice, fmtPct, toneOf } from '../shared/core.js';
+import { $, itemId, applyTheme, fmtPrice, fmtPct, toneOf, esc } from '../shared/core.js';
 
 const st = window.sideTick;
 
@@ -120,6 +120,18 @@ function applyDataSource(cfg) {
   const def = list.find((s) => s.id === cur);
   // 说明行优先写这家的短板，宽 214 的面板塞不下"能力 + 短板"两段话
   $('h-source').textContent = def ? (def.limit || def.note) : '';
+}
+
+/** 指标参数回显：主进程已做过范围收敛，这里只负责显示 */
+function applyIndicators(cfg) {
+  const ind = cfg.indicators || {};
+  const set = (id, v) => { const el = $(id); if (el) el.value = Array.isArray(v) ? v.join(',') : ''; };
+  set('i-ma', ind.ma || [5, 10, 20, 60]);
+  set('i-macd', ind.macd || [12, 26, 9]);
+  set('i-kdj', ind.kdj || [9, 3, 3]);
+  set('i-rsi', ind.rsi || [6, 12, 24]);
+  set('i-boll', ind.boll || [20, 2]);
+  set('i-vol', ind.vol || [5, 10]);
 }
 
 /* ---------------- 背景 ---------------- */
@@ -414,6 +426,25 @@ function bindSettings() {
     }
   });
 
+  // 指标参数：失焦或回车时解析，主进程会做范围收敛并广播给详情窗
+  const fields = [
+    ['i-ma', 'ma'], ['i-macd', 'macd'], ['i-kdj', 'kdj'],
+    ['i-rsi', 'rsi'], ['i-boll', 'boll'], ['i-vol', 'vol']
+  ];
+  for (const [id, key] of fields) {
+    $(id).addEventListener('change', async () => {
+      const arr = $(id).value.split(/[,，\s]+/).map(Number).filter((n) => Number.isFinite(n));
+      if (!arr.length) {
+        $('h-ind').textContent = '至少要填一个数字，已保留原值';
+        applyIndicators(state.config);
+        return;
+      }
+      state.config = await st.setConfig({ indicators: { [key]: arr } });
+      applyIndicators(state.config);
+      $('h-ind').textContent = '改完自动保存，详情窗即时生效';
+    });
+  }
+
   $('btn-quit').addEventListener('click', () => st.action('quit'));
 }
 
@@ -463,9 +494,9 @@ function renderResults(rows) {
         : r.market === 'board' ? '板块'
           : (r.exchange || 'A股');
     return `<div class="res${added ? ' done' : ''}" data-idx="${i}">
-      <span class="rc">${r.code}</span>
-      <span class="rn">${r.name}</span>
-      <span class="tag">${tag}</span>
+      <span class="rc">${esc(r.code)}</span>
+      <span class="rn">${esc(r.name)}</span>
+      <span class="tag">${esc(tag)}</span>
       <span class="plus">${added ? '已添加' : '＋'}</span>
     </div>`;
   }).join('');
@@ -550,6 +581,7 @@ async function init() {
   applyAppearance(state.config);
   applyBehavior(state.config);
   applyDataSource(state.config);
+  applyIndicators(state.config);
 
   const snap = await st.getSnapshot();
   if (Array.isArray(snap)) mergeSnapshot(snap);
@@ -571,6 +603,7 @@ async function init() {
     applyAppearance(cfg);
     applyBehavior(cfg);
     applyDataSource(cfg);
+    applyIndicators(cfg);
     render();
   });
 

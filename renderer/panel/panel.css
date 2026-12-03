@@ -640,6 +640,22 @@
 .field .val { margin-left: auto; color: var(--text-primary); font-size: 10px; }
 .field .val.ok { color: #3FBF7F; font-family: inherit; }
 
+/* 指标参数输入：窄面板里只占右侧一条，等宽字体方便对齐逗号 */
+.field .mini {
+  margin-left: auto;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  font-size: 10px;
+  outline: none;
+}
+.field .mini:focus { border-color: var(--accent, #4E8CFF); }
+
 /* 设置项下方的一行说明：数据源能力、不可用原因等 */
 .hint {
   margin: -2px 0 8px;

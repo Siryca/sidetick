@@ -108,8 +108,9 @@ class QuoteService {
     // 期货只有新浪有，固定走新浪，与所选源无关；其余按所选源分发
     const futureItems = items.filter((i) => i.market === 'futures' && i.sinaSymbol);
     const others = items.filter((i) => i.market !== 'futures');
-    const active = others.filter((i) => sources.supports(source, i.market));
-    const blocked = others.filter((i) => !sources.supports(source, i.market));
+    // 有些品种是“源支持这类、但不支持这一只”（如同花顺没收录的中证指数），一并算锁住
+    const active = others.filter((i) => sources.supports(source, i.market) && !sources.unsupportedReason(source, i.market, i));
+    const blocked = others.filter((i) => !active.includes(i));
 
     const changed = [];
     try {
@@ -120,6 +121,10 @@ class QuoteService {
 
       const apply = (item, q, srcId) => {
         if (!q) return;
+        if (q.unsupported) {
+          markBlocked(item, q.unsupported);
+          return;
+        }
         const next = {
           id: item.id,
           market: item.market,
@@ -151,8 +156,8 @@ class QuoteService {
       };
 
       /** 当前源不支持的品种：不出价，给一句能看懂的原因，界面据此上锁 */
-      const markBlocked = (item) => {
-        const message = sources.unsupportedReason(source, item.market);
+      const markBlocked = (item, why) => {
+        const message = why || sources.unsupportedReason(source, item.market, item);
         const prev = this.snapshot.get(item.id);
         const next = {
           id: item.id,

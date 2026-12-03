@@ -16,6 +16,7 @@ const state = {
   chart: null,
   frame: null,
   config: null,
+  indicators: { ma: [5, 10, 20, 60], macd: [12, 26, 9], kdj: [9, 3, 3], rsi: [6, 12, 24], boll: [20, 2], vol: [5, 10] },
   requestKey: ''
 };
 
@@ -132,6 +133,27 @@ function drawTrend(data) {
     ctx.stroke();
   }
 
+  // 五日分时：每跨一个交易日画一条淡淡的竖线，并在底部标日期
+  if (data.fiveDay) {
+    ctx.font = '8px Consolas, monospace';
+    ctx.fillStyle = ink.label;
+    ctx.textAlign = 'left';
+    let prevDay = '';
+    pts.forEach((p, i) => {
+      const day = String(p.time || '').slice(0, 5);
+      if (day && prevDay && day !== prevDay) {
+        ctx.strokeStyle = ink.sep;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x(i), pad.t);
+        ctx.lineTo(x(i), h - pad.b);
+        ctx.stroke();
+        if (i < pts.length - 8) ctx.fillText(day, x(i) + 3, h - 16);
+      }
+      if (day) prevDay = day;
+    });
+  }
+
   // 昨收线
   ctx.strokeStyle = ink.dashed;
   ctx.setLineDash([4, 4]);
@@ -210,7 +232,8 @@ function drawSubMacd(points) {
   if (!points || points.length < 2) return;
 
   const prices = points.map((p) => p.price);
-  const { dif, dea, hist } = macdSeries(prices);
+  const [f, s, sig] = state.indicators.macd || [12, 26, 9];
+  const { dif, dea, hist } = macdSeries(prices, f, s, sig);
   const maxAbs = Math.max(
     1e-6,
     ...hist.map(Math.abs),
@@ -282,7 +305,7 @@ function drawSubKdj(points) {
   const ink = themeInk();
   if (!points || points.length < 2) return;
   const prices = points.map((p) => p.price);
-  const n = 9;
+  const [n, kn, dn] = state.indicators.kdj || [9, 3, 3];
   const k = [];
   const d = [];
   let prevK = 50;
@@ -292,8 +315,8 @@ function drawSubKdj(points) {
     const hi = Math.max(...win);
     const lo = Math.min(...win);
     const rsv = hi === lo ? 50 : ((prices[i] - lo) / (hi - lo)) * 100;
-    prevK = (2 / 3) * prevK + (1 / 3) * rsv;
-    prevD = (2 / 3) * prevD + (1 / 3) * prevK;
+    prevK = ((kn - 1) / kn) * prevK + (1 / kn) * rsv;
+    prevD = ((dn - 1) / dn) * prevD + (1 / dn) * prevK;
     k.push(prevK);
     d.push(prevD);
   }
@@ -323,34 +346,18 @@ function drawSubKdj(points) {
   $('sub-val').textContent = `K ${k[k.length - 1].toFixed(1)}  D ${d[d.length - 1].toFixed(1)}`;
 }
 
-/** RSI(14)，Wilder 平滑。分时和 K 线都能画（只用价格序列） */
+/** RSI(n…)，Wilder 平滑；设置里可以填多条，这里一条一条画 */
 function drawSubRsi(points) {
   const canvas = $('sub-canvas');
   const { ctx, w, h } = setupCanvas(canvas);
   const ink = themeInk();
-  if (!points || points.length < 16) {
+  const params = (state.indicators.rsi || [6, 12, 24]).slice(0, 3);
+  const maxN = Math.max(...params);
+  if (!points || points.length < maxN + 1) {
     $('sub-val').textContent = 'RSI 数据不足';
     return;
   }
   const prices = points.map((p) => p.price);
-  const n = 14;
-  let gain = 0;
-  let loss = 0;
-  const series = new Array(prices.length).fill(null);
-  for (let i = 1; i < prices.length; i++) {
-    const ch = prices[i] - prices[i - 1];
-    const up = ch > 0 ? ch : 0;
-    const dn = ch < 0 ? -ch : 0;
-    if (i <= n) {
-      gain += up;
-      loss += dn;
-    } else {
-      gain = (gain * (n - 1) + up) / n;
-      loss = (loss * (n - 1) + dn) / n;
-    }
-    if (i >= n) series[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
-  }
-
   const step = (w - 46) / prices.length;
   const yOf = (v) => h - 8 - (v / 100) * (h - 16);
   ctx.lineWidth = 1;
@@ -361,25 +368,42 @@ function drawSubRsi(points) {
     ctx.lineTo(w - 46, yOf(v));
     ctx.stroke();
   });
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = '#C77DBB';
-  ctx.beginPath();
-  let started = false;
-  series.forEach((v, i) => {
-    if (v == null) return;
-    const x = i * step + 2;
-    const y = yOf(v);
-    if (!started) {
-      ctx.moveTo(x, y);
-      started = true;
-    } else {
-      ctx.lineTo(x, y);
+
+  const colors = ['#D9B26A', '#7FA9F0', '#C77DBB'];
+  const labels = [];
+  params.forEach((n, idx) => {
+    let gain = 0;
+    let loss = 0;
+    const series = new Array(prices.length).fill(null);
+    for (let i = 1; i < prices.length; i++) {
+      const ch = prices[i] - prices[i - 1];
+      const up = ch > 0 ? ch : 0;
+      const dn = ch < 0 ? -ch : 0;
+      if (i <= n) {
+        gain += up;
+        loss += dn;
+      } else {
+        gain = (gain * (n - 1) + up) / n;
+        loss = (loss * (n - 1) + dn) / n;
+      }
+      if (i >= n) series[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
     }
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = colors[idx % colors.length];
+    ctx.beginPath();
+    let started = false;
+    series.forEach((v, i) => {
+      if (v == null) return;
+      const x = i * step + 2;
+      const y = yOf(v);
+      if (!started) { ctx.moveTo(x, y); started = true; }
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    const last = series.filter((v) => v != null).pop();
+    labels.push(`RSI${n} ${last ? last.toFixed(0) : '—'}`);
   });
-  ctx.stroke();
-  ctx.lineWidth = 1;
-  const last = series.filter((v) => v != null).pop();
-  $('sub-val').textContent = `RSI14 ${last ? last.toFixed(1) : '—'}`;
+  $('sub-val').textContent = labels.join('  ');
 }
 
 /* ---------------- K 线 ---------------- */
@@ -466,15 +490,22 @@ function buildChart(bars, indicator) {
   state.chart.applyNewData(bars);
   // 固定柱宽，避免副图 MACD 柱在根数多时细成虚线
   try { state.chart.setBarSpace(11); } catch (e) { /* ignore */ }
-  state.chart.createIndicator('MA', false, { id: 'candle_pane', calcParams: [5, 10, 20] });
+  const ind = state.indicators;
+  // 均线画在主图，条数与周期完全由设置决定
+  const ma = (ind.ma && ind.ma.length ? ind.ma : [5, 10, 20, 60]).slice(0, 8);
+  state.chart.createIndicator('MA', false, { id: 'candle_pane', calcParams: ma });
   // BOLL 叠加在主图（布林带），不占副图
   if (state.overlay === 'BOLL') {
-    try { state.chart.createIndicator('BOLL', true); } catch (e) { /* ignore */ }
+    try { state.chart.createIndicator('BOLL', true, { calcParams: ind.boll || [20, 2] }); } catch (e) { /* ignore */ }
   }
   if (indicator === 'RSI') {
-    state.chart.createIndicator('RSI', false, { id: 'pane_sub', height: 96 });
+    state.chart.createIndicator('RSI', false, { id: 'pane_sub', height: 96, calcParams: ind.rsi || [6, 12, 24] });
   } else if (indicator === 'VOL') {
-    state.chart.createIndicator('VOL', false, { id: 'pane_sub', height: 96 });
+    state.chart.createIndicator('VOL', false, { id: 'pane_sub', height: 96, calcParams: ind.vol || [5, 10] });
+  } else if (indicator === 'MACD') {
+    state.chart.createIndicator('MACD', false, { id: 'pane_sub', height: 96, calcParams: ind.macd || [12, 26, 9] });
+  } else if (indicator === 'KDJ') {
+    state.chart.createIndicator('KDJ', false, { id: 'pane_sub', height: 96, calcParams: ind.kdj || [9, 3, 3] });
   } else {
     state.chart.createIndicator(indicator, false, { id: 'pane_sub', height: 96 });
   }
@@ -522,11 +553,18 @@ function handleData(data) {
     : (data.bars || []).length;
 
   if (data.type === 'error') {
-    // 数据源不支持该品种：明说原因并把周期按钮锁掉，别让人以为是加载慢
+    // 整块不支持（品种不在当前源里）才锁全部按钮；
+    // 单个周期不支持（如五日分时）只锁那个 tab，别把日 K 也一起锁死
+    const onlyPeriod = data.code === 'UNSUPPORTED' && data.period === 'fiveday';
     showNotice(data.message || '数据加载失败');
-    setPeriodLock(data.code === 'UNSUPPORTED');
-    // 整块不支持时把上一只票的图清掉，避免"提示归提示、图还是别人的"
-    if (data.code === 'UNSUPPORTED') clearCharts();
+    if (onlyPeriod) {
+      const btn = $('tabs').querySelector('[data-period="fiveday"]');
+      if (btn) btn.disabled = true;
+      clearCharts();
+    } else {
+      setPeriodLock(data.code === 'UNSUPPORTED');
+      if (data.code === 'UNSUPPORTED') clearCharts();
+    }
     state.requestKey = '';
     return;
   }
@@ -553,7 +591,8 @@ function handleData(data) {
 /** 图表区的提示条：传空串即隐藏 */
 function showNotice(text) {
   const el = $('notice');
-  el.innerHTML = text || '';
+  // 只写纯文本：错误信息里可能带远端返回的名字，不能当 HTML 解析
+  el.textContent = text || '';
   el.hidden = !text;
 }
 
@@ -614,6 +653,9 @@ function deliverFrame(frame) {
 function applyAppearance(cfg) {
   state.config = cfg;
   const a = cfg.appearance || {};
+  const nextInd = cfg.indicators || state.indicators;
+  const indChanged = JSON.stringify(nextInd) !== JSON.stringify(state.indicators);
+  state.indicators = nextInd;
   const root = document.documentElement;
   // 主题（dark|light）与涨跌配色（red-up|green-up）由公共工具统一写到 <html>
   const before = root.dataset.theme;
@@ -622,9 +664,9 @@ function applyAppearance(cfg) {
   root.style.setProperty('--tint-alpha', String(1 - (a.opacity ?? 45) / 100));
   root.style.setProperty('--blur', `${(((a.blur ?? 0) / 100) * 40).toFixed(1)}px`);
 
-  // 主题变了要重画 canvas，否则网格/刻度还是旧配色
-  if (themeChanged) {
-    if (state.period === 'trend' && state.trend) {
+  // 主题或指标参数变了要重画，否则网格/刻度/均线条数还是旧的
+  if (themeChanged || indChanged) {
+    if ((state.period === 'trend' || state.period === 'fiveday') && state.trend) {
       drawTrend(state.trend);
       drawSub(state.trend.points);
     } else if (state.bars?.length) {

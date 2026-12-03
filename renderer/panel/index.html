@@ -2,6 +2,7 @@
 <html lang="zh-CN" data-theme="dark" data-scheme="red-up">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <title>SideTick</title>
 <link rel="stylesheet" href="../styles/tokens.css" />
 <link rel="stylesheet" href="../styles/base.css" />
@@ -42,7 +43,7 @@
 
   <!-- 设置 -->
   <section class="sheet" id="sheet-settings">
-    <div class="sheet-head"><button class="back" data-close>←</button><span>设置</span><span class="ver">v0.2.7</span></div>
+    <div class="sheet-head"><button class="back" data-close>←</button><span>设置</span><span class="ver">v0.3.0</span></div>
     <div class="sheet-body">
       <div class="group">外观</div>
       <div class="field range"><label>透明度</label><span class="val num" id="v-opacity">45%</span><input type="range" id="r-opacity" min="0" max="100" step="1" /></div>
@@ -80,6 +81,16 @@
       </div>
       <div class="hint" id="h-source">不支持板块指数；期货固定走新浪</div>
       <div class="field"><label>毛玻璃</label><span class="val" id="v-glass">环境模糊</span></div>
+
+      <div class="group">指标参数</div>
+      <div class="field"><label>均线</label><input class="num mini" id="i-ma" placeholder="5,10,20,60" /></div>
+      <div class="hint">逗号分隔，最多 8 条；写多少条主图就画多少条</div>
+      <div class="field"><label>MACD</label><input class="num mini" id="i-macd" placeholder="12,26,9" /></div>
+      <div class="field"><label>KDJ</label><input class="num mini" id="i-kdj" placeholder="9,3,3" /></div>
+      <div class="field"><label>RSI</label><input class="num mini" id="i-rsi" placeholder="6,12,24" /></div>
+      <div class="field"><label>BOLL</label><input class="num mini" id="i-boll" placeholder="20,2" /></div>
+      <div class="field"><label>VOL</label><input class="num mini" id="i-vol" placeholder="5,10" /></div>
+      <div class="hint" id="h-ind">改完自动保存，详情窗即时生效</div>
 
       <div class="sheet-foot">
         <button class="btn" id="btn-export">导出配置</button>

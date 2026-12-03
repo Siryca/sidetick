@@ -112,6 +112,15 @@ class DetailService {
         granularity: res.granularity || '',
         note
       };
+    } else if (period === 'fiveday') {
+      const res = await sources.fetchFiveDay(source, item);
+      value = {
+        type: 'trend',
+        points: res.points || [],
+        preClose: res.preClose || 0,
+        fiveDay: true,
+        note
+      };
     } else {
       let bars = [];
       if (period === 'm120') {

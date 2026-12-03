@@ -58,18 +58,24 @@ async function fetchKline(secid, klt, limit = 260) {
   return { name: d.name, bars: bars.slice(-limit), preClose: d.preKPrice };
 }
 
-/** 当日分时（1 分钟粒度） */
-async function fetchTrend(secid) {
+/** 分时（1 分钟粒度）；ndays=5 即五日分时 */
+async function fetchTrend(secid, ndays = 1) {
   const url = `${HIS}/api/qt/stock/trends2/get?secid=${secid}` +
     `&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13` +
-    `&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0`;
+    `&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=${ndays}&iscr=0`;
   const j = await getJSON(url);
   const d = j && j.data;
   if (!d || !Array.isArray(d.trends)) return { points: [], preClose: 0 };
   const points = d.trends.map((line) => {
     const [t, , close, , , vol, , avg] = line.split(',');
     const hm = t.slice(11, 16);
-    return { time: hm, ts: toTs(t), price: Number(close), avg: Number(avg), volume: Number(vol) };
+    return {
+      time: ndays > 1 ? `${t.slice(5, 7)}/${t.slice(8, 10)} ${hm}` : hm,
+      ts: toTs(t),
+      price: Number(close),
+      avg: Number(avg),
+      volume: Number(vol)
+    };
   }).filter((p) => Number.isFinite(p.price) && p.price > 0);
   return { points, preClose: Number(d.preClose || d.prePrice || 0), name: d.name };
 }

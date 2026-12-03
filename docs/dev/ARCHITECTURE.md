@@ -83,12 +83,13 @@ QuoteService.refresh()
 
 | id | 个股 | 指数 | 板块 | 期货 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| `tencent` | ✓ | ✓ | — | — | 默认；分时走 `web.ifzq`，60 分走 `ifzq` 的 `mkline`（`web` 那条 301） |
-| `sina` | ✓ | ✓ | — | ✓ | A 股分时接口已下线，用 5 分钟 K 近似，返回 `granularity:'5m'` |
-| `eastmoney` | ✓ | ✓ | — | — | `push2` 实时被 TLS 重置，只能取 `trends2` 最后一点（`granularity:'1m'`） |
-| `ths` | ✓ | ✓ | ✓ | — | `hs_` 个股指数 / `bk_` 板块；上证系指数要短码映射 |
+| `tencent` | ✓ | ✓ | — | — | 默认；分时走 `web.ifzq`，1/5/15/30/60 分与五日走 `mkline` / `day/query` |
+| `sina` | ✓ | ✓ | — | ✓ | A 股分时接口已下线，用 5 分钟 K 近似，返回 `granularity:'5m'`；1/5/15/30/60 分可直取 |
+| `eastmoney` | ✓ | ✓ | — | — | `push2` 实时被 TLS 重置，只能取 `trends2` 最后一点（`granularity:'1m'`）；五日用 `ndays=5` |
+| `ths` | ✓ | ✓ | ✓ | — | `hs_` 个股指数 / `bk_` 板块；上证系指数要短码映射；无五日，15 分需合成 |
 
-- `sources.fetchRealtime(source, items)` / `fetchTrend` / `fetchKline` 是唯一入口，provider 只负责解析；不支持时抛 `err.code = 'UNSUPPORTED'`。
+- `sources.fetchRealtime(source, items)` / `fetchTrend` / `fetchKline` / `fetchFiveDay` 是唯一入口，provider 只负责解析；不支持时抛 `err.code = 'UNSUPPORTED'`。
+- 判断"这一只能不能取"要连 `item` 一起传：`unsupportedReason(source, market, item)` 会看同花顺没收录的指数（`thscode` 为空）、腾讯/新浪没有的 93xxxx、东财没有的代码，而不是只看市场大类。
 - `quoteService` 把被锁的品种写成 `status:'unsupported'`，面板据此压暗并拦截点击；`detailService` 把错误原样抛给 `main.js`，再带 `code` 回给详情窗，详情窗显示提示、禁用按钮、清空旧图。
 - 期货固定新浪：`quoteService` 单独走 `futureItems`，`detailService` 在源不支持期货时切到 `sina` 并附 `note`。
 - 缓存键都带 `source.id`，切源时 `detailService.clear()` + 全量重拉，不会把旧源的数据留在界面上。
@@ -98,17 +99,38 @@ QuoteService.refresh()
 `symbols.normalize()` 同时产出腾讯 / 新浪 / 东财 / 同花顺四套代码：
 
 - 个股：`hs_600519`；深证指数：`hs_399006`；上证系指数用短码：`000001→1A0001`、`000016→1B0016`、`000300→1B0300`、`000688→1B0688`、`000852→1B0852`、`000905→1B0905`。
+- 板块识别：`88xxxx` 之外还认 `BK1184` / `H30690` / `800005` 这几种同花顺客户端代码；`930xxx/931xxx` 归为指数，东财用 `market 2`。
 - 板块（`881/885/886` 开头）用 `bk_881275`，`id: 'board:881275'`，不拼腾讯/东财代码。
+- **按名字纠偏**：客户端板块代码和网页 `88xxxx` 不是一套。`ths.codeFor(item)` 先直连原代码校验名字，名字对不上就去 `q.10jqka.com.cn/thshy/`（行业页直接带代码）或 `q.10jqka.com.cn/gn/` + 概念详情页（`<h3>名称<span>88xxxx</span></h3>`）反查，结果缓存 10 分钟；网页是 GBK，必须 `TextDecoder('gbk')` 解码后再匹配名字。
 - 实时 `realhead/{code}/last.js`，字段按编号存：`10` 现价、`6` 昨收、`8/9` 高/低、`264648` 涨跌额、`199112` 涨跌幅。
 - 分时 `time/...` 的列是「时间, 价格, 成交额, 均价, 成交量」，成交量在第 5 列；K 线 `line/.../{01|11|21}`（日/周/月），60 分个股指数用 `52`、板块用 `50`。
+- 分钟周期号：1 分 `60`、30 分 `40`；5 分只有板块有（`30`），个股/指数用 1 分合 5 根；15 分没有原生，板块用 5 分合 3 根、其它用 1 分合 15 根。合成时按交易日 + 上午/下午分段，不跨午休。
 - 120 分由 60 分按**同一交易日**两根合一，避免跨午休拼出假 K。
-- 要求 `Referer: q.10jqka.com.cn`；接口偶尔 502，`getPayload` 会重试一次；中证 930xxx 与 `830000` 取不到。
+- 要求 `Referer: q.10jqka.com.cn`；接口偶尔 502，`getPayload` 会重试一次；`800005 A股平均股价` 与 `931787 港股创新药` 取不到（后者只有东财有）。
 
 - 轮询节奏跟着交易时段走，收盘后 60s 一次，面板蛰伏时翻倍。
 - 某个源失败不清空数据，只标 `stale`，界面显示离线角标。
 - 详情/历史数据在 `detailService.js`，30s 缓存，周/月由日线合成。
 
-## 5. 文字深浅（透明窗口的可读性）
+## 5. 指标参数
+
+- 默认值在 `store/defaults.js` 的 `indicators`，`ConfigStore._normalizeIndicators()` 在加载和每次写入后做范围收敛：均线 1–500、最多 8 条并排序；MACD/KDJ/BOLL 保持顺序不去重（KDJ 的 `3,3` 是合法参数）。
+- 渲染层有两套画法：
+  - K 线周期：klinecharts，`MA` 叠在 `candle_pane`，`calcParams` 直接取 `indicators.ma`；副图 `MACD/KDJ/VOL/RSI` 用各自的 `calcParams`；`BOLL` 点击后叠加在主图。
+  - 分时 / 五日：`detail.js` 的 canvas 自绘 `drawSubMacd / drawSubKdj / drawSubVol / drawSubRsi`，参数同样读 `state.indicators`。
+- 配置在面板设置里改，主进程广播 `config:update`；详情窗 `applyAppearance()` 比较 `JSON.stringify(indicators)`，变了就重画当前图，不用切周期。
+- 周期枚举在 `shared/constants.js` 的 `PERIODS`，详情页 11 个按钮与 `main.js` 的 `detail:request` 白名单共用这一份。
+
+## 6. 安全边界
+
+完整报告见 [SECURITY-AUDIT.md](SECURITY-AUDIT.md)，改窗口 / IPC 时记住四条：
+
+- 三个窗口统一 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，页面只加载本地 `file://`。
+- 三个 HTML 都有 CSP：`default-src 'self'`、`script-src 'self'`、`connect-src 'none'`，不要为了图省事加 `unsafe-inline` 到 script。
+- 窗口基类里禁止 `window.open`、`will-navigate`、`will-attach-webview`；需要外链时走明确的 `shell.openExternal` 白名单，不要放开导航。
+- 所有 IPC 入参先校验形状 / 长度 / 枚举再使用；远端来的名字在拼 HTML 前必须 `esc()`。
+
+## 7. 文字深浅（透明窗口的可读性）
 
 面板不铺任何底色，字直接浮在桌面上，所以字色不能写死：
 
@@ -118,7 +140,7 @@ QuoteService.refresh()
 
 改这块之前先读 `DESIGN.md` F4.2，那里记了为什么不能用 `0 0 3px` 大光晕。
 
-## 6. IPC 频道
+## 8. IPC 频道
 
 全部在 `src/shared/constants.js` 的 `CH` 里，`preload.js` 内联同一份名字（沙箱里不能 require）。加频道三步：`CH` 登记 → `main.js` `ipcMain.handle` → `preload.js` 暴露方法。
 
@@ -132,7 +154,7 @@ QuoteService.refresh()
 | `glass:frame` | 主 → 面板/详情 | 磨砂帧（仅 blur ≥ 5） |
 | `window:action` | 各窗 → 主 | hide / pin / quit / refresh |
 
-## 7. 构建与自检
+## 9. 构建与自检
 
 ```powershell
 npm start          # 开发运行
@@ -147,9 +169,9 @@ npm run pack       # 绿色版：dist\SideTick-win32-x64\SideTick.exe
 $env:SIDETICK_DEMO='1'; .\node_modules\.bin\electron.cmd .
 ```
 
-会依次截图面板 / 详情各周期 / 设置 / 分组窗到 `%APPDATA%\SideTick\shots\`，并打印 `PANEL INFO`、`DETAIL INFO`。可选开关：`SIDETICK_DEMO_ADD=1`（跑添加自选回归）、`SIDETICK_DEMO_LUMA=<json>`（用指定亮度曲线验收字色翻面）、`SIDETICK_DEMO_LOCK=board:881275`（打开被锁品种详情，验证提示与按钮禁用）、`SIDETICK_DEMO_SWITCH=ths`（在设置里切数据源，验证配置落盘与行情重拉）。
+会依次截图面板 / 详情 11 个周期 / KDJ / VOL / RSI / BOLL / 设置 / 分组窗到 `%APPDATA%\SideTick\shots\`，并打印 `PANEL INFO`、`DETAIL INFO`。可选开关：`SIDETICK_DEMO_ADD=1`（跑添加自选回归）、`SIDETICK_DEMO_LUMA=<json>`（用指定亮度曲线验收字色翻面）、`SIDETICK_DEMO_LOCK=board:881275`（打开被锁品种详情，验证提示与按钮禁用）、`SIDETICK_DEMO_SWITCH=ths`（在设置里切数据源，验证配置落盘与行情重拉）、`SIDETICK_DEMO_IND=1`（额外留一张 BOLL 叠加截图）。
 
-## 8. 改代码时的几个坑
+## 10. 改代码时的几个坑
 
 - **禁用 `-replace` 批量改文档**：PowerShell 正则会吃掉中文，改文档用 `[System.IO.File]::ReadAllText` + `.Replace()` 字面替换。
 - **demo 前先清残留进程**：`Get-Process SideTick | Stop-Process -Force`，否则缓存被占用，`panel.png` 出不来。

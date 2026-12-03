@@ -184,7 +184,7 @@ async function fetchStockRealtime(codes) {
   return out;
 }
 
-const STOCK_SCALE = { day: 240, week: 1200, month: 7200, m60: 60, m5: 5 };
+const STOCK_SCALE = { day: 240, week: 1200, month: 7200, m1: 1, m5: 5, m15: 15, m30: 30, m60: 60 };
 
 /** 股票 K 线（日/周/月/60 分/5 分） */
 async function fetchStockKline(symbol, period) {

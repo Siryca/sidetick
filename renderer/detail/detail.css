@@ -118,16 +118,22 @@
   height: 28px;
   display: flex;
   align-items: center;
-  gap: 15px;
+  gap: 11px;
   padding: 0 14px;
   border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
 
 .tabs button {
+  flex: none;
   font-size: 10px;
   color: var(--text-tertiary);
   position: relative;
   height: 100%;
+  white-space: nowrap;
 }
 
 .tabs button:hover { color: var(--text-secondary); }

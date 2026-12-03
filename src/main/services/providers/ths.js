@@ -23,6 +23,7 @@
  */
 
 const HOST = 'http://d.10jqka.com.cn/v6';
+const WEB = 'http://q.10jqka.com.cn';
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36',
   Referer: 'http://q.10jqka.com.cn/',
@@ -30,15 +31,19 @@ const HEADERS = {
 };
 
 /**
- * 周期 → 同花顺周期号（实测：01 日 / 11 周 / 21 月）
+ * 周期 → 同花顺周期号（实测：60 一分钟 / 40 三十分钟 / 50 六十分钟 / 01 日 / 11 周 / 21 月）
  * 60 分钟线分两套：个股和指数用 52，板块用 50（用错会 502 或返回 1 分钟线）。
+ * 五分钟：板块用 30；个股/指数同花顺没有原生 5 分钟线，只能拿 1 分钟按 5 根合。
  */
-const PERIOD = { day: '01', week: '11', month: '21' };
+const PERIOD = { m1: '60', m30: '40', day: '01', week: '11', month: '21' };
+const M5 = { board: '30' };
 const M60 = { board: '50', other: '52' };
 
 /** 代码 → 周期号 */
 function periodCode(code, period) {
-  if (period === 'm60') return String(code).startsWith('bk_') ? M60.board : M60.other;
+  const board = String(code).startsWith('bk_');
+  if (period === 'm60') return board ? M60.board : M60.other;
+  if (period === 'm5') return board ? M5.board : PERIOD.m1;
   return PERIOD[period] || PERIOD.day;
 }
 
@@ -69,6 +74,146 @@ async function getPayload(url, timeout = 8000, retry = 1) {
   }
 }
 
+/* ---------------- 板块代码解析 ----------------
+ * 同花顺客户端里的板块代码（BK1184 人形机器人、H30690 机器人、800006 A股平均股价）
+ * 和网页行情用的 88xxxx 不是一套：d.10jqka 只认 bk_88xxxx。
+ * 这里按「名字」去同花顺网页的行业 / 概念列表里反查真实代码，查到的结果缓存一天。
+ */
+const NAME_TTL = 24 * 3600 * 1000;
+const nameCache = new Map();     // 名称 → 88xxxx / null
+let boardListPromise = null;     // Map<名称, 88xxxx>（行业页直接给代码）
+let conceptListPromise = null;   // Map<名称, 详情页 id>
+
+function normName(s) {
+  return String(s || '')
+    .replace(/\s+/g, '')
+    .replace(/(板块|概念|行业|指数)$/g, '')
+    .trim();
+}
+
+async function fetchText(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(url, { headers: HEADERS, signal: ctrl.signal });
+    if (!res.ok) throw new Error(`ths ${res.status}`);
+    // 同花顺网页是 GBK，直接 text() 会拿到乱码名字（代码不受影响，但按名字查就废了）
+    const buf = Buffer.from(await res.arrayBuffer());
+    return new TextDecoder('gbk').decode(buf);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 行业板块页：code/881155/ 银行 */
+function industryList() {
+  if (!boardListPromise) {
+    boardListPromise = (async () => {
+      const map = new Map();
+      try {
+        const html = await fetchText(`${WEB}/thshy/`);
+        const re = /code\/(\d{6})\/[^>]*>([^<]{1,24})</g;
+        let m;
+        while ((m = re.exec(html))) map.set(normName(m[2]), m[1]);
+      } catch (e) { /* 页面挂了就走概念兜底 */ }
+      return map;
+    })();
+  }
+  return boardListPromise;
+}
+
+/** 概念板块页：只给详情 id（309119 人形机器人），详情页里才有 886069 */
+function conceptList() {
+  if (!conceptListPromise) {
+    conceptListPromise = (async () => {
+      const map = new Map();
+      try {
+        const html = await fetchText(`${WEB}/gn/`);
+        const re = /gn\/detail\/code\/(\d+)\/"[^>]*>([^<]{1,24})</g;
+        let m;
+        while ((m = re.exec(html))) map.set(normName(m[2]), m[1]);
+      } catch (e) { /* ignore */ }
+      return map;
+    })();
+  }
+  return conceptListPromise;
+}
+
+/** 从概念详情页抠出报价代码（886069） */
+async function conceptQuoteCode(detailId) {
+  const html = await fetchText(`${WEB}/gn/detail/code/${detailId}/`);
+  const m = html.match(/<h3>[^<]*<span>(88\d{4})<\/span>/);
+  return m ? m[1] : null;
+}
+
+/** 名称 → 88xxxx；查不到返回 null */
+async function resolveByName(name) {
+  const key = normName(name);
+  if (!key) return null;
+  const hit = nameCache.get(key);
+  if (hit !== undefined && Date.now() - hit.at < (hit.code ? NAME_TTL : 5 * 60 * 1000)) return hit.code;
+
+  let code = null;
+  const ind = await industryList();
+  if (ind.has(key)) code = ind.get(key);
+
+  if (!code) {
+    const gn = await conceptList();
+    let detail = gn.get(key);
+    // 模糊兜底：输入“机器人”能落到“机器人概念”，只在唯一命中时采用
+    if (!detail) {
+      const cands = [];
+      for (const [n, id] of gn) if (n.includes(key) || key.includes(n)) cands.push([n, id]);
+      if (cands.length === 1) detail = cands[0][1];
+      else if (cands.length > 1) {
+        cands.sort((a, b) => a[0].length - b[0].length);
+        detail = cands[0][1];
+      }
+    }
+    if (detail) code = await conceptQuoteCode(detail);
+  }
+
+  nameCache.set(key, { at: Date.now(), code });
+  return code;
+}
+
+/** 两个名字是否指同一个板块（允许一边带“概念/板块”后缀） */
+function sameName(a, b) {
+  const x = normName(a);
+  const y = normName(b);
+  if (!x || !y) return true;
+  return x === y || x.includes(y) || y.includes(x);
+}
+
+/** 给一个标的算出可用的同花顺代码；板块会按名字纠偏，查不到返回 null */
+const codeCache = new Map(); // `${code}:${name}` → { at, code }
+async function codeFor(item) {
+  if (!item) return null;
+  if (item.market !== 'board') return item.thscode || null;
+
+  const key = `${item.code}:${normName(item.name)}`;
+  const hit = codeCache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.code;
+
+  let result = null;
+  const direct = item.thscode;
+  if (direct && item.name) {
+    try {
+      const q = await fetchOneRealtime(direct);
+      if (q && sameName(q.name, item.name)) result = direct;
+    } catch (e) { /* 直接代码 502，继续按名字找 */ }
+  } else if (direct) {
+    result = direct;
+  }
+
+  if (!result) {
+    const alt = await resolveByName(item.name);
+    result = alt ? `bk_${alt}` : null;
+  }
+  codeCache.set(key, { at: Date.now(), code: result });
+  return result;
+}
+
 /** 单个代码的实时快照（板块或个股，字段编号通用） */
 async function fetchOneRealtime(code) {
   const j = await getPayload(`${HOST}/realhead/${code}/last.js`);
@@ -97,14 +242,25 @@ async function fetchOneRealtime(code) {
 }
 
 /**
- * 批量取板块快照
- * @param {string[]} codes 形如 bk_881275
- * @returns {Promise<object[]>} 只返回取到的，取不到的由上层标 stale
+ * 批量取实时快照（个股 / 指数 / 板块）
+ * @param {object[]} items normalize() 之后的标的
+ * @returns {Promise<Array<{id:string,quote?:object,unsupported?:string}>>}
  */
-async function fetchRealtime(codes) {
-  if (!codes || !codes.length) return [];
-  const settled = await Promise.allSettled(codes.map((c) => fetchOneRealtime(c)));
-  return settled.filter((r) => r.status === 'fulfilled' && r.value).map((r) => r.value);
+async function fetchRealtime(items) {
+  if (!items || !items.length) return [];
+  const out = [];
+  await Promise.all(items.map(async (it) => {
+    const code = await codeFor(it);
+    if (!code) {
+      out.push({ id: it.id, unsupported: '同花顺未收录该板块/指数，换腾讯或东财试试' });
+      return;
+    }
+    try {
+      const q = await fetchOneRealtime(code);
+      if (q) out.push({ id: it.id, quote: q });
+    } catch (e) { /* 单只失败交给上层标 stale */ }
+  }));
+  return out;
 }
 
 /** 当日分时 */
@@ -132,14 +288,65 @@ async function fetchTrend(code) {
   return { points, preClose: num(d.pre), name: d.name || '' };
 }
 
+/** 把细周期按 n 根合成粗周期（跨交易日、跨午休自动断开） */
+function mergeBars(bars, n) {
+  const out = [];
+  let bucket = [];
+  let key = '';
+  const flush = () => {
+    if (!bucket.length) return;
+    const first = bucket[0];
+    const last = bucket[bucket.length - 1];
+    out.push({
+      timestamp: last.timestamp,
+      open: first.open,
+      high: Math.max(...bucket.map((b) => b.high)),
+      low: Math.min(...bucket.map((b) => b.low)),
+      close: last.close,
+      volume: bucket.reduce((s, b) => s + b.volume, 0),
+      amount: bucket.reduce((s, b) => s + b.amount, 0)
+    });
+    bucket = [];
+  };
+  for (const b of bars) {
+    const d = new Date(b.timestamp);
+    const k = `${d.getFullYear()}${d.getMonth() + 1}${d.getDate()}-${d.getHours() < 12 ? 'am' : 'pm'}`;
+    if (k !== key) {
+      flush();
+      key = k;
+    }
+    bucket.push(b);
+    if (bucket.length >= n) flush();
+  }
+  flush();
+  return out;
+}
+
 /**
  * K 线
  * @param {string} code bk_881275
- * @param {'day'|'week'|'month'|'m60'} period
+ * @param {'m1'|'m5'|'m15'|'m30'|'m60'|'day'|'week'|'month'} period
  */
 async function fetchKline(code, period) {
-  const p = periodCode(code, period);
-  const j = await getPayload(`${HOST}/line/${code}/${p}/last.js`);
+  // 同花顺没有原生 5/15 分钟：板块 5 分钟拿 30 号，其余全部由 1 分钟合成
+  const synth = period === 'm15' ? (String(code).startsWith('bk_') ? [ 'm5', 3 ] : [ 'm1', 15 ])
+    : period === 'm5' && !String(code).startsWith('bk_') ? [ 'm1', 5 ]
+      : null;
+
+  const j = await (async () => {
+    const srcPeriod = synth ? synth[0] : period;
+    const p = periodCode(code, srcPeriod);
+    // 年度文件比 last.js 历史长得多：1 分钟 1.1 万根、30 分 1700+、日线整年；
+    // 周/月与少数板块年度文件可能为空，空了再退回 last.js
+    let year = null;
+    if (['m1', 'm5', 'm30', 'm60', 'day'].includes(srcPeriod)) {
+      try {
+        year = await getPayload(`${HOST}/line/${code}/${p}/${new Date().getFullYear()}.js`);
+      } catch (e) { /* 年度文件没有就走 last */ }
+    }
+    if (year && year.data) return year;
+    return getPayload(`${HOST}/line/${code}/${p}/last.js`);
+  })();
   if (!j || !j.data) return { name: '', bars: [] };
   const bars = j.data.split(';').filter(Boolean).map((row) => {
     const [dt, open, high, low, close, volume, amount] = row.split(',');
@@ -160,7 +367,7 @@ async function fetchKline(code, period) {
       amount: num(amount)
     };
   }).filter((b) => b.timestamp && b.close > 0);
-  return { name: j.name || '', bars };
+  return { name: j.name || '', bars: synth ? mergeBars(bars, synth[1]) : bars };
 }
 
-module.exports = { fetchRealtime, fetchTrend, fetchKline };
+module.exports = { fetchRealtime, fetchTrend, fetchKline, codeFor, resolveByName };

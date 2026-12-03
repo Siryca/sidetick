@@ -1,12 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, globalShortcut, screen, nativeImage, ipcMain, nativeTheme } = require('electron');
+const { app, BrowserWindow, Tray, Menu, globalShortcut, screen, nativeImage, ipcMain, nativeTheme, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 const DEMO = process.env.SIDETICK_DEMO === '1';
 
-const { CH } = require('../shared/constants');
+const { CH, PERIODS } = require('../shared/constants');
 const { ConfigStore } = require('./store/config');
 const { PanelWindow } = require('./windows/panelWindow');
 const { DetailWindow } = require('./windows/detailWindow');
@@ -213,6 +213,11 @@ function registerIpc() {
 
   // 配置写入的唯一入口：先落盘，再按受影响的模块做副作用，最后广播给所有窗口
   ipcMain.handle(CH.CONFIG_SET, (_e, patch) => {
+    // 入参只接受普通对象，顺便挡掉超大 payload（渲染进程被注入时的第一道闸）
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return configPayload();
+    if (JSON.stringify(patch).length > 256 * 1024) return configPayload();
+    const ALLOWED = new Set(['dataSource', 'appearance', 'behavior', 'indicators', 'shortcuts', 'watchlist', 'groups', 'activeGroup', 'onboarded']);
+    for (const key of Object.keys(patch)) if (!ALLOWED.has(key)) delete patch[key];
     // 数据源只认注册表里有的 id，脏值直接丢掉，避免界面下拉框回显成空
     if (patch && patch.dataSource !== undefined && !sources.list().some((s) => s.id === patch.dataSource)) {
       delete patch.dataSource;
@@ -281,7 +286,9 @@ function registerIpc() {
     const raw = payload && payload.item;
     if (!raw) return null;
     const item = normalize(raw);
-    const period = payload.period || 'trend';
+    const asked = String(payload.period || 'trend');
+    // 周期只认常量表里的值，挡掉奇怪入参（也是安全审查里补的一项）
+    const period = PERIODS.some((p) => p.key === asked) ? asked : 'trend';
     try {
       const data = await detailService.load(item, period);
       const out = { id: item.id, period, ...data, pricePrecision: item.pricePrecision };
@@ -295,7 +302,8 @@ function registerIpc() {
   });
 
   ipcMain.handle(CH.SEARCH, async (_e, keyword) => {
-    const kw = String(keyword || '').trim();
+    // 搜索词限长并去掉控制字符，避免把奇怪内容拼进第三方 URL
+    const kw = String(keyword || '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 32);
     if (!kw) return [];
 
     // 同花顺板块：东财搜不到这套代码，直接按代码问同花顺要名字
@@ -303,8 +311,8 @@ function registerIpc() {
     if (isBoardCode(boardCode)) {
       let name = boardCode;
       try {
-        const [q] = await ths.fetchRealtime([`bk_${boardCode}`]);
-        if (q && q.name) name = q.name;
+        const [r] = await ths.fetchRealtime([normalize({ market: 'board', code: boardCode, name: boardCode })]);
+        if (r && r.quote && r.quote.name) name = r.quote.name;
       } catch { /* 拿不到名字就先显示代码 */ }
       return [{ code: boardCode, name, market: 'board', exchange: '', emSecid: null }];
     }
@@ -330,9 +338,13 @@ function registerIpc() {
         detail.close();
         panel.hide({ animate: true });
         break;
-      case 'resize':
-        if (payload) panel.resizeTo(payload.width, payload.height);
+      case 'resize': {
+        // 尺寸只认合理范围，NaN / 负数 / 超大值一律按边界处理
+        const w = Math.max(120, Math.min(600, Math.round(Number(payload && payload.width) || 0)));
+        const h = Math.max(120, Math.min(2000, Math.round(Number(payload && payload.height) || 0)));
+        if (w >= 120 && h >= 120) panel.resizeTo(w, h);
         break;
+      }
       case 'pin':
         setPinned(!store.get().behavior.pinned);
         break;
@@ -432,6 +444,13 @@ function startCapture() {
 }
 
 app.whenReady().then(async () => {
+  // 应用只读公开行情接口，不需要摄像头/麦克风/通知；仅放行"导出配置"要用的剪贴板写
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
+    cb(permission === 'clipboard-sanitized-write' || permission === 'clipboard-write');
+  });
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
+    permission === 'clipboard-sanitized-write' || permission === 'clipboard-write');
+
   store = new ConfigStore(app.getPath('userData'));
   panel = new PanelWindow({ store });
   detail = new DetailWindow({ store });
@@ -573,18 +592,41 @@ async function runDemo() {
       fs.writeFileSync(path.join(out, 'detail.png'), img2.toPNG());
       console.log('SHOT detail', path.join(out, 'detail.png'));
 
-      // 逐个周期截图，验证各周期数据链路
-      for (const p of ['m60', 'm120', 'day', 'week', 'month']) {
+      for (const p of ['fiveday', 'm1', 'm5', 'm15', 'm30', 'm60', 'm120', 'day', 'week', 'month']) {
         await detail.win.webContents.executeJavaScript(
           `document.querySelector('[data-period="${p}"]').click()`
         );
         await new Promise((r) => setTimeout(r, 2400));
         const pinfo = await detail.win.webContents.executeJavaScript(
-          "JSON.stringify({p: window.__lastPeriod || null, err: window.__lastErr || null, bars: window.__lastBars || null})"
+          "JSON.stringify({p: window.__lastPeriod || null, err: window.__lastErr || null, bars: window.__lastBars || null, sub: document.getElementById('sub-val').textContent, wrap: Math.round(document.getElementById('kline-wrap').getBoundingClientRect().height), canvases: [...document.querySelectorAll('#kline-wrap canvas')].map(c => Math.round(c.getBoundingClientRect().height))})"
         );
         console.log('PERIOD', p, pinfo);
         const ip = await detail.win.webContents.capturePage();
         fs.writeFileSync(path.join(out, `detail-${p}.png`), ip.toPNG());
+      }
+
+      // 指标回归：KDJ / VOL / RSI 副图与 BOLL 主图叠加各点一遍
+      for (const ind of ['KDJ', 'VOL', 'RSI']) {
+        await detail.win.webContents.executeJavaScript(
+          `document.querySelector('[data-ind="${ind}"]').click()`
+        );
+        await new Promise((r) => setTimeout(r, 700));
+        const iinfo = await detail.win.webContents.executeJavaScript(
+          "JSON.stringify({sub: document.getElementById('sub-val').textContent, err: window.__err || null})"
+        );
+        console.log('IND', ind, iinfo);
+      }
+      await detail.win.webContents.executeJavaScript(
+        "document.querySelector('[data-ind=\"BOLL\"]').click()"
+      );
+      await new Promise((r) => setTimeout(r, 900));
+      console.log('IND BOLL', await detail.win.webContents.executeJavaScript(
+        "JSON.stringify({on: document.querySelector('[data-ind=\"BOLL\"]').classList.contains('on'), sub: document.getElementById('sub-val').textContent})"
+      ));
+      if (process.env.SIDETICK_DEMO_IND === '1') {
+        const ib = await detail.win.webContents.capturePage();
+        fs.writeFileSync(path.join(out, 'detail-boll.png'), ib.toPNG());
+        console.log('SHOT detail-boll', path.join(out, 'detail-boll.png'));
       }
     }
 

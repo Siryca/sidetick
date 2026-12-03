@@ -2,6 +2,7 @@
 <html lang="zh-CN" data-theme="dark" data-scheme="red-up">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <title>SideTick Detail</title>
 <link rel="stylesheet" href="../styles/tokens.css" />
 <link rel="stylesheet" href="../styles/base.css" />
@@ -34,6 +35,11 @@
 
     <div class="tabs" id="tabs">
       <button data-period="trend" class="on">分时</button>
+      <button data-period="fiveday">五日</button>
+      <button data-period="m1">1分</button>
+      <button data-period="m5">5分</button>
+      <button data-period="m15">15分</button>
+      <button data-period="m30">30分</button>
       <button data-period="m60">60分</button>
       <button data-period="m120">120分</button>
       <button data-period="day">日K</button>

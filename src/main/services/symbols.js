@@ -20,6 +20,9 @@ const KNOWN_INDEX = {
  */
 const BOARD_RE = /^88\d{4}$/;
 
+/** 同花顺客户端的板块代码还有 BK1184 / H30690 / 800005 这几种形态；只认 800xxx，别把北交所 83/87 开头的股票误判成板块 */
+const THS_BOARD_RE = /^(BK\d{3,6}|H\d{4,6}|800\d{3})$/i;
+
 /**
  * 上证系指数在同花顺是另一套短码（实测）：
  *   000001 → 1A0001，000016 → 1B0016，000300 → 1B0300，
@@ -36,7 +39,8 @@ const INDEX_THS = {
 };
 
 function isBoardCode(code) {
-  return BOARD_RE.test(String(code || '').trim());
+  const c = String(code || '').trim();
+  return BOARD_RE.test(c) || THS_BOARD_RE.test(c);
 }
 
 function isShanghai(code, market) {
@@ -60,10 +64,14 @@ function futuresSymbol(raw) {
  * @returns {{id,market,code,name,tencent,emSecid,sinaSymbol,thscode,pricePrecision}}
  */
 function normalize(item) {
-  const market = item.market === 'index' || item.market === 'futures' || item.market === 'board'
-    ? item.market
-    : 'stock';
   const code = String(item.code || '').trim();
+  // 93xxxx 是中证指数（港股创新药 931787 等），用户在搜索里点进来常被标成 stock
+  const csi = /^93\d{4}$/.test(code) && item.market !== 'board' && item.market !== 'futures';
+  const market = csi
+    ? 'index'
+    : item.market === 'index' || item.market === 'futures' || item.market === 'board'
+      ? item.market
+      : 'stock';
   let name = item.name || '';
   if (!name && market === 'index') name = KNOWN_INDEX[code] || '';
 
@@ -91,6 +99,11 @@ function normalize(item) {
 
   if (market === 'futures') {
     sinaSymbol = futuresSymbol(code);
+  } else if (market === 'index' && /^93\d{4}$/.test(code)) {
+    // 中证 930/931 系列：腾讯、新浪都没有，东财的 market 位是 2
+    tencent = null;
+    sinaStock = null;
+    emSecid = `2.${code}`;
   } else {
     const prefix = isBeijing(code) ? 'bj' : isShanghai(code, market) ? 'sh' : 'sz';
     tencent = prefix + code;
@@ -100,10 +113,15 @@ function normalize(item) {
 
   const pricePrecision = market === 'futures' ? 1 : market === 'index' ? 2 : 2;
 
-  // 同花顺代码：个股 hs_600519；指数 hs_1A0001 / hs_399006
+  // 同花顺代码：个股 hs_600519；指数 hs_1A0001 / hs_399006；
+  // 它没收录的指数（中证 930/931 等）留空，界面据此上锁而不是发一个必然 404 的请求
   let thscode = null;
-  if (market === 'index') thscode = `hs_${INDEX_THS[code] || code}`;
-  else if (market === 'stock') thscode = `hs_${code}`;
+  if (market === 'index') {
+    const mapped = INDEX_THS[code] || (/^399\d{3}$/.test(code) ? code : null);
+    thscode = mapped ? `hs_${mapped}` : null;
+  } else if (market === 'stock') {
+    thscode = `hs_${code}`;
+  }
 
   return {
     id: `${market}:${sinaSymbol || code}`,
@@ -123,6 +141,10 @@ function normalize(item) {
 function guess(raw) {
   const s = String(raw || '').trim();
   if (!s) return null;
+  // 同花顺板块：88xxxx / BK1184 / H30690 / 800005，先于期货字母判断
+  if (isBoardCode(s.replace(/^bk_/i, ''))) {
+    return normalize({ market: 'board', code: s.replace(/^bk_/i, ''), name: '' });
+  }
   if (/^[a-zA-Z]/.test(s)) {
     return normalize({ market: 'futures', code: s, name: s.toUpperCase() });
   }

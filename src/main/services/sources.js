@@ -26,29 +26,29 @@ const DEFS = [
   {
     id: 'tencent',
     label: '腾讯',
-    note: '个股 / 指数：实时、分时、K 线齐全',
+    note: '个股 / 指数：实时、分时、五日、1/5/15/30/60 分与日周月 K 齐全',
     limit: '不支持板块指数；期货固定走新浪',
     markets: { stock: true, index: true, board: false, futures: false }
   },
   {
     id: 'sina',
     label: '新浪',
-    note: '个股 / 指数 / 期货：实时、K 线；个股分时为 5 分钟粒度',
-    limit: '不支持板块指数',
+    note: '个股 / 指数 / 期货：实时、1/5/15/30/60 分与日周月 K；个股分时为 5 分钟粒度',
+    limit: '不支持板块指数与五日分时',
     markets: { stock: true, index: true, board: false, futures: true }
   },
   {
     id: 'eastmoney',
     label: '东方财富',
-    note: '个股 / 指数：实时为分钟级快照，分时与 K 线齐全',
+    note: '个股 / 指数：实时为分钟级快照，分时、五日、全部分钟周期与日周月 K 齐全',
     limit: '实时接口在本网络不可达，只取分时最后一点；不支持板块与期货',
     markets: { stock: true, index: true, board: false, futures: false }
   },
   {
     id: 'ths',
     label: '同花顺',
-    note: '个股 / 指数 / 板块：实时、分时、K 线齐全',
-    limit: '不支持期货；上证系指数用同花顺自己的短码',
+    note: '个股 / 指数 / 板块：实时、分时、1/5/30/60 分与日周月 K；15 分由 5 分合成',
+    limit: '不支持期货与五日分时；上证系指数用短码；800005 等未收录板块会锁',
     markets: { stock: true, index: true, board: true, futures: false }
   }
 ];
@@ -69,8 +69,22 @@ function supports(source, market) {
 }
 
 /** 该标的在当前数据源下能不能取实时/分时/K线 */
-function unsupportedReason(source, market) {
-  if (supports(source, market)) return '';
+function unsupportedReason(source, market, item) {
+  if (supports(source, market)) {
+    if (source.id === 'ths' && item && item.market === 'index' && !item.thscode) {
+      return '同花顺没有收录这个指数（中证 930/931 等），请切到腾讯或东财';
+    }
+    if (source.id === 'tencent' && item && !item.tencent) {
+      return '腾讯没有收录这只指数，请切到东方财富';
+    }
+    if (source.id === 'sina' && item && !item.sinaStock && item.market !== 'futures') {
+      return '新浪没有收录这只指数，请切到东方财富';
+    }
+    if (source.id === 'eastmoney' && item && !item.emSecid) {
+      return '东方财富没有这只标的的代码';
+    }
+    return '';
+  }
   if (market === 'board') return '当前数据源不支持同花顺板块指数，请切到「同花顺」';
   if (market === 'futures') return '当前数据源不支持期货';
   return '当前数据源不支持该品种';
@@ -119,11 +133,10 @@ async function fetchRealtime(source, items) {
   }
 
   // 同花顺
-  const rows = await ths.fetchRealtime(items.map((i) => i.thscode).filter(Boolean));
-  const by = new Map(rows.map((r) => [r.thscode, r]));
-  for (const it of items) {
-    const q = by.get(it.thscode);
-    if (q) out.set(it.id, q);
+  const rows = await ths.fetchRealtime(items);
+  for (const r of rows) {
+    if (r.quote) out.set(r.id, r.quote);
+    else if (r.unsupported) out.set(r.id, { unsupported: r.unsupported });
   }
   return out;
 }
@@ -131,8 +144,9 @@ async function fetchRealtime(source, items) {
 /* ---------------- 分时 / K 线 ---------------- */
 
 async function fetchTrend(source, item) {
-  if (!supports(source, item.market)) {
-    const err = new Error(unsupportedReason(source, item.market));
+  const why = unsupportedReason(source, item.market, item);
+  if (why) {
+    const err = new Error(why);
     err.code = 'UNSUPPORTED';
     throw err;
   }
@@ -143,12 +157,19 @@ async function fetchTrend(source, item) {
       : sina.fetchStockTrend(item.sinaStock);
   }
   if (source.id === 'eastmoney') return em.fetchTrend(item.emSecid);
-  return ths.fetchTrend(item.thscode);
+  const code = await ths.codeFor(item);
+  if (!code) {
+    const err = new Error('同花顺未收录该板块，换腾讯或东财试试');
+    err.code = 'UNSUPPORTED';
+    throw err;
+  }
+  return ths.fetchTrend(code);
 }
 
 async function fetchKline(source, item, period) {
-  if (!supports(source, item.market)) {
-    const err = new Error(unsupportedReason(source, item.market));
+  const why = unsupportedReason(source, item.market, item);
+  if (why) {
+    const err = new Error(why);
     err.code = 'UNSUPPORTED';
     throw err;
   }
@@ -158,16 +179,42 @@ async function fetchKline(source, item, period) {
       if (period === 'day') return { bars: await sina.fetchDailyKline(item.sinaSymbol) };
       if (period === 'week' || period === 'month') return { bars: await sina.fetchDailyKline(item.sinaSymbol) };
       if (period === 'm60' || period === 'm120') return { bars: await sina.fetchMinKline(item.sinaSymbol, 60) };
-      return { bars: [] };
+      if (period === 'm5') return { bars: await sina.fetchMinKline(item.sinaSymbol, 5) };
+      if (period === 'm15') return { bars: await sina.fetchMinKline(item.sinaSymbol, 15) };
+      if (period === 'm30') return { bars: await sina.fetchMinKline(item.sinaSymbol, 30) };
+      return { bars: await sina.fetchMinKline(item.sinaSymbol, 1) };
     }
     return sina.fetchStockKline(item.sinaStock, period);
   }
   if (source.id === 'eastmoney') {
-    const klt = { day: 101, week: 102, month: 103, m60: 60 }[period] || 101;
-    const limit = period === 'm60' ? 320 : period === 'day' ? 320 : 200;
+    const klt = { day: 101, week: 102, month: 103, m1: 1, m5: 5, m15: 15, m30: 30, m60: 60 }[period] || 101;
+    const limit = period === 'day' ? 320 : 320;
     return em.fetchKline(item.emSecid, klt, limit);
   }
-  return ths.fetchKline(item.thscode, period);
+  const code = await ths.codeFor(item);
+  if (!code) {
+    const err = new Error('同花顺未收录该板块，换腾讯或东财试试');
+    err.code = 'UNSUPPORTED';
+    throw err;
+  }
+  return ths.fetchKline(code, period);
 }
 
-module.exports = { list, get, supports, unsupportedReason, fetchRealtime, fetchTrend, fetchKline, DEFAULT_ID };
+/** 五日分时：只有腾讯与东财有原生接口，新浪/同花顺直接说明不支持 */
+async function fetchFiveDay(source, item) {
+  const why = unsupportedReason(source, item.market, item);
+  if (why) {
+    const err = new Error(why);
+    err.code = 'UNSUPPORTED';
+    throw err;
+  }
+  if (source.id === 'tencent') return tencent.fetchFiveDay(item.tencent);
+  if (source.id === 'eastmoney') return em.fetchTrend(item.emSecid, 5);
+  const err = new Error('五日分时只有腾讯、东财提供，换个数据源试试');
+  err.code = 'UNSUPPORTED';
+  throw err;
+}
+
+module.exports = {
+  list, get, supports, unsupportedReason, fetchRealtime, fetchTrend, fetchKline, fetchFiveDay, DEFAULT_ID
+};

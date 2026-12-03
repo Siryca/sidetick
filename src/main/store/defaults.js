@@ -44,6 +44,15 @@ const DEFAULT_CONFIG = {
     pin: null
   },
   watchlist: DEFAULT_WATCHLIST.map((w, i) => ({ ...w, order: i })),
+  // 指标参数：详情窗读取，设置页可改；均线想加几条就加几条（上限 8 条）
+  indicators: {
+    ma: [5, 10, 20, 60],
+    macd: [12, 26, 9],
+    kdj: [9, 3, 3],
+    rsi: [6, 12, 24],
+    boll: [20, 2],
+    vol: [5, 10]
+  },
   // 分组：watchlist 永远是「当前分组」的镜像，供行情层使用
   activeGroup: 'g1',
   groups: [

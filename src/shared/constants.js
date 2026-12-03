@@ -22,9 +22,14 @@ const CH = {
   INK_LUMA: 'ink:luma'
 };
 
-/** 详情周期枚举 */
+/** 详情周期枚举（顺序即按钮顺序） */
 const PERIODS = [
   { key: 'trend', label: '分时' },
+  { key: 'fiveday', label: '五日' },
+  { key: 'm1', label: '1分' },
+  { key: 'm5', label: '5分' },
+  { key: 'm15', label: '15分' },
+  { key: 'm30', label: '30分' },
   { key: 'm60', label: '60分' },
   { key: 'm120', label: '120分' },
   { key: 'day', label: '日K' },

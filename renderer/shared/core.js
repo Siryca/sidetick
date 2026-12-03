@@ -7,6 +7,13 @@
 
 export const $ = (id) => document.getElementById(id);
 
+/** HTML 转义：搜索结果 / 远端返回的名字在拼 innerHTML 前必须过一遍 */
+export function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
 /**
  * 自选条目的唯一键：市场 + 代码
  * 期货代码统一大写（rb0 / RB0 视为同一个）

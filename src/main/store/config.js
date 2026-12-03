@@ -45,6 +45,7 @@ class ConfigStore {
         if (rawVersion < 2) this._migrateV2(raw);
         // 分组：老配置没有 groups 时用现有 watchlist 建「默认分组」
         this._normalizeGroups();
+        this._normalizeIndicators();
       } else {
         this.data = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
         this.save();
@@ -105,6 +106,30 @@ class ConfigStore {
     d.watchlist = active.items.map((w, i) => ({ ...w, order: i }));
   }
 
+  /** 指标参数兜底：设置页允许手打，脏值在这里截断，渲染层拿到的永远是合法数组 */
+  _normalizeIndicators() {
+    const d = this.data;
+    const ind = d.indicators && typeof d.indicators === 'object' ? d.indicators : {};
+    const seq = (v, fallback, min, max, maxLen, sort = false, dedupe = true) => {
+      let arr = Array.isArray(v) ? v : fallback;
+      arr = arr.map(Number).filter((n) => Number.isFinite(n)).map((n) => Math.min(max, Math.max(min, n)));
+      if (sort) arr.sort((a, b) => a - b);
+      if (dedupe) arr = [...new Set(arr)];
+      arr = arr.slice(0, maxLen);
+      return arr.length ? arr : fallback.slice();
+    };
+    d.indicators = {
+      ma: seq(ind.ma, [5, 10, 20, 60], 1, 500, 8, true),
+      // MACD 快慢与 KDJ 的 3,3 允许重复，不能去重，也不能排序
+      macd: seq(ind.macd, [12, 26, 9], 2, 200, 3, false, false),
+      kdj: seq(ind.kdj, [9, 3, 3], 2, 100, 3, false, false),
+      rsi: seq(ind.rsi, [6, 12, 24], 2, 200, 3, true),
+      boll: seq(ind.boll, [20, 2], 2, 500, 2, false, false),
+      vol: seq(ind.vol, [5, 10], 1, 500, 4, true)
+    };
+    this.data.indicators = d.indicators;
+  }
+
   patch(partial) {
     const next = { ...partial };
     // 兼容旧调用：直接改 watchlist 时写进当前分组
@@ -117,6 +142,7 @@ class ConfigStore {
     }
     this.data = deepMerge(this.data, next);
     this._normalizeGroups();
+    this._normalizeIndicators();
     this.save();
     return this.get();
   }

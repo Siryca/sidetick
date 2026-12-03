@@ -66,10 +66,16 @@ class FloatingWindow {
         preload: PRELOAD,
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: true,
         backgroundThrottling: false,
         spellcheck: false
       }
     });
+
+    // 只允许加载本地页面：外链、window.open、webview 一律拒绝（详情窗/分组窗共用）
+    this.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    this.win.webContents.on('will-navigate', (e) => e.preventDefault());
+    this.win.webContents.on('will-attach-webview', (e) => e.preventDefault());
 
     this.win.setAlwaysOnTop(true, 'floating');
     this.win.setContentProtection(true);
