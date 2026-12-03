@@ -72,9 +72,17 @@ QuoteService.refresh()
   ├── watchlist → normalize() → { tencent, sinaSymbol, emSecid ... }
   ├── A股/指数 → providers/tencent.js  (GBK 文本)
   ├── 期货     → providers/sinaFutures.js
+  ├── 同花顺板块 → providers/ths.js    (JSONP, bk_ 前缀)
   ├── 归一化 → snapshot(Map: id → quote)
   └── 只把变化的条目 IPC 推给面板 (quotes:update)
 ```
+
+同花顺板块（`881/885/886` 开头的 88xxxx）单独一套链路，原因是这三家的代码表里没有它们：
+
+- `symbols.normalize()` 认 `market: 'board'` 或裸 `88xxxx`，产出 `thscode: 'bk_881275'`、`id: 'board:881275'`，不拼腾讯/东财代码。
+- 实时 `realhead/{bk_881275}/last.js`，字段按编号存：`10` 现价、`6` 昨收、`8/9` 高/低、`264648` 涨跌额、`199112` 涨跌幅。
+- 分时 `time/...`，K 线 `line/.../{01|11|31|52}`（日/周/月/60 分）；120 分由 60 分按**同一交易日**两根合一，避免跨午休拼出假 K。
+- 这套接口不加鉴权，但要求 `Referer: q.10jqka.com.cn`；用 `hs_` 前缀会 502，中证 930xxx 与 `830000` 取不到。
 
 - 轮询节奏跟着交易时段走，收盘后 60s 一次，面板蛰伏时翻倍。
 - 某个源失败不清空数据，只标 `stale`，界面显示离线角标。

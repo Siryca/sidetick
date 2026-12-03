@@ -419,7 +419,10 @@ function renderResults(rows) {
   const box = $('results');
   box.innerHTML = rows.map((r, i) => {
     const added = (state.config?.watchlist || []).some((w) => itemId(w) === itemId(r));
-    const tag = r.market === 'index' ? '指数' : r.market === 'futures' ? '期货' : (r.exchange || 'A股');
+    const tag = r.market === 'index' ? '指数'
+      : r.market === 'futures' ? '期货'
+        : r.market === 'board' ? '板块'
+          : (r.exchange || 'A股');
     return `<div class="res${added ? ' done' : ''}" data-idx="${i}">
       <span class="rc">${r.code}</span>
       <span class="rn">${r.name}</span>

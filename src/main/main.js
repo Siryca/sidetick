@@ -15,8 +15,9 @@ const { QuoteService } = require('./services/quoteService');
 const { DetailService } = require('./services/detailService');
 const { CaptureService } = require('./glass');
 const { LumaProbe } = require('./services/lumaProbe');
-const { normalize, marketFromClassify, guess } = require('./services/symbols');
+const { normalize, marketFromClassify, guess, isBoardCode } = require('./services/symbols');
 const em = require('./services/providers/eastmoney');
+const ths = require('./services/providers/ths');
 
 // 防止窗口被判定为"被遮挡"而降帧
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
@@ -284,6 +285,18 @@ function registerIpc() {
   ipcMain.handle(CH.SEARCH, async (_e, keyword) => {
     const kw = String(keyword || '').trim();
     if (!kw) return [];
+
+    // 同花顺板块：东财搜不到这套代码，直接按代码问同花顺要名字
+    const boardCode = kw.replace(/^bk_/i, '');
+    if (isBoardCode(boardCode)) {
+      let name = boardCode;
+      try {
+        const [q] = await ths.fetchRealtime([`bk_${boardCode}`]);
+        if (q && q.name) name = q.name;
+      } catch { /* 拿不到名字就先显示代码 */ }
+      return [{ code: boardCode, name, market: 'board', exchange: '', emSecid: null }];
+    }
+
     try {
       const rows = await em.search(kw, 8);
       return rows.map((r) => ({

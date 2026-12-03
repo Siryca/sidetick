@@ -11,6 +11,7 @@
 
 const em = require('./providers/eastmoney');
 const sina = require('./providers/sinaFutures');
+const ths = require('./providers/ths');
 
 const CACHE_TTL = 30 * 1000;
 
@@ -59,6 +60,20 @@ function groupBars(bars, unit) {
   }));
 }
 
+/** 分钟线两两合并，但只在同一交易日内合并——跨午休/跨天合会造出一根假 K */
+function mergeIntraday(bars, n) {
+  const byDay = new Map();
+  for (const b of bars) {
+    const d = new Date(b.timestamp);
+    const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(b);
+  }
+  const out = [];
+  for (const dayBars of byDay.values()) out.push(...mergeBars(dayBars, n));
+  return out;
+}
+
 class DetailService {
   constructor() {
     this.cache = new Map();
@@ -77,13 +92,18 @@ class DetailService {
 
     let value;
     if (period === 'trend') {
-      const res = item.market === 'futures'
-        ? await sina.fetchTrend(item.sinaSymbol)
-        : await em.fetchTrend(item.emSecid);
+      let res;
+      if (item.market === 'futures') res = await sina.fetchTrend(item.sinaSymbol);
+      else if (item.market === 'board') res = await ths.fetchTrend(item.thscode);
+      else res = await em.fetchTrend(item.emSecid);
       value = { type: 'trend', points: res.points || [], preClose: res.preClose || 0 };
     } else {
       let bars = [];
-      if (item.market === 'futures') {
+      if (item.market === 'board') {
+        // 同花顺直接给日/周/月/60分，120分没有就两根合一
+        if (period === 'm120') bars = mergeIntraday((await ths.fetchKline(item.thscode, 'm60')).bars, 2);
+        else bars = (await ths.fetchKline(item.thscode, period)).bars;
+      } else if (item.market === 'futures') {
         if (period === 'day') bars = await sina.fetchDailyKline(item.sinaSymbol);
         else if (period === 'week') bars = groupBars(await sina.fetchDailyKline(item.sinaSymbol), 'week');
         else if (period === 'month') bars = groupBars(await sina.fetchDailyKline(item.sinaSymbol), 'month');

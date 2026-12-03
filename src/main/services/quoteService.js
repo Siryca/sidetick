@@ -3,8 +3,8 @@
 /**
  * 行情调度中枢
  * ------------------------------------------------------------------
- * 一条链路：取当前自选 → 按数据源分组（A股/指数走腾讯，期货走新浪）
- * → 并发拉取 → 归一化成统一结构 → 只把"变了的那几条"推给界面。
+ * 一条链路：取当前自选 → 按数据源分组（A股/指数走腾讯，期货走新浪，
+ * 同花顺板块走 d.10jqka）→ 并发拉取 → 归一化成统一结构 → 只把"变了的那几条"推给界面。
  *
  * 几个刻意的设计：
  *   - 轮询间隔跟着交易时段走（盘中 1.5s、午休 30s、收盘 60s），收盘后不空转；
@@ -16,6 +16,7 @@
 
 const tencent = require('./providers/tencent');
 const sina = require('./providers/sinaFutures');
+const ths = require('./providers/ths');
 const { normalize, marketPhase } = require('./symbols');
 
 /** 腾讯返回的是 yyyyMMddHHmmss 串，这里只取时分秒 */
@@ -102,12 +103,14 @@ class QuoteService {
     const items = this.getItems();
     const stockItems = items.filter((i) => i.tencent);   // A股 + 指数
     const futureItems = items.filter((i) => i.sinaSymbol); // 期货
+    const boardItems = items.filter((i) => i.thscode);   // 同花顺板块指数
 
     const changed = [];
     try {
-      const [stockRes, futureRes] = await Promise.allSettled([
+      const [stockRes, futureRes, boardRes] = await Promise.allSettled([
         stockItems.length ? tencent.fetchRealtime(stockItems.map((i) => i.tencent)) : Promise.resolve([]),
-        futureItems.length ? sina.fetchRealtime(futureItems.map((i) => i.sinaSymbol)) : Promise.resolve([])
+        futureItems.length ? sina.fetchRealtime(futureItems.map((i) => i.sinaSymbol)) : Promise.resolve([]),
+        boardItems.length ? ths.fetchRealtime(boardItems.map((i) => i.thscode)) : Promise.resolve([])
       ]);
 
       const apply = (item, q, source) => {
@@ -126,7 +129,9 @@ class QuoteService {
           changePct: q.changePct,
           volume: q.volume || 0,
           amount: q.amount || 0,
-          clock: source === 'tencent' ? fmtClock(q.time) : '',
+          clock: source === 'tencent'
+            ? fmtClock(q.time)
+            : source === 'ths' ? String(q.time).slice(11, 16) : '',
           source,
           status: 'ok',
           at: Date.now()
@@ -147,9 +152,14 @@ class QuoteService {
         const bySymbol = new Map(futureRes.value.map((q) => [q.symbol.toUpperCase(), q]));
         for (const item of futureItems) apply(item, bySymbol.get(item.sinaSymbol), 'sina');
       }
+      if (boardRes.status === 'fulfilled') {
+        const byCode = new Map(boardRes.value.map((q) => [q.thscode, q]));
+        for (const item of boardItems) apply(item, byCode.get(item.thscode), 'ths');
+      }
 
       const okCount = (stockRes.status === 'fulfilled' ? stockRes.value.length : 0) +
-        (futureRes.status === 'fulfilled' ? futureRes.value.length : 0);
+        (futureRes.status === 'fulfilled' ? futureRes.value.length : 0) +
+        (boardRes.status === 'fulfilled' ? boardRes.value.length : 0);
 
       if (okCount === 0) {
         this.failCount += 1;

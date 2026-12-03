@@ -1,7 +1,7 @@
 {
   "name": "sidetick",
   "productName": "SideTick",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "SideTick — 侧边静默盯盘：吸附屏幕边缘、可一键隐身的极简行情面板",
   "main": "src/main/main.js",
   "author": "Siryca",

@@ -14,6 +14,16 @@ const KNOWN_INDEX = {
   '399300': '沪深300'
 };
 
+/**
+ * 同花顺板块指数：881xxx 行业 / 885xxx 概念 / 886xxx 特色，统一 88 开头 6 位。
+ * 这套代码腾讯、新浪、东财都没有，只能走 d.10jqka.com.cn（见 providers/ths.js）。
+ */
+const BOARD_RE = /^88\d{4}$/;
+
+function isBoardCode(code) {
+  return BOARD_RE.test(String(code || '').trim());
+}
+
 function isShanghai(code, market) {
   if (market === 'index') return !String(code).startsWith('399');
   return /^[69]/.test(code);
@@ -32,13 +42,31 @@ function futuresSymbol(raw) {
 
 /**
  * 把 { market, code, name } 归一成完整描述
- * @returns {{id,market,code,name,tencent,emSecid,sinaSymbol,pricePrecision}}
+ * @returns {{id,market,code,name,tencent,emSecid,sinaSymbol,thscode,pricePrecision}}
  */
 function normalize(item) {
-  const market = item.market === 'index' || item.market === 'futures' ? item.market : 'stock';
+  const market = item.market === 'index' || item.market === 'futures' || item.market === 'board'
+    ? item.market
+    : 'stock';
   const code = String(item.code || '').trim();
   let name = item.name || '';
   if (!name && market === 'index') name = KNOWN_INDEX[code] || '';
+
+  // 同花顺板块：既认显式 market=board，也认 88 开头的裸代码（用户直接敲 881275）
+  const board = market === 'board' || (market !== 'futures' && isBoardCode(code));
+  if (board) {
+    return {
+      id: `board:${code}`,
+      market: 'board',
+      code,
+      name,
+      tencent: null,
+      emSecid: null,
+      sinaSymbol: null,
+      thscode: `bk_${code}`,
+      pricePrecision: 2
+    };
+  }
 
   let tencent = null;
   let emSecid = item.emSecid || null;
@@ -62,6 +90,7 @@ function normalize(item) {
     tencent,
     emSecid,
     sinaSymbol,
+    thscode: null,
     pricePrecision
   };
 }
@@ -73,8 +102,11 @@ function guess(raw) {
   if (/^[a-zA-Z]/.test(s)) {
     return normalize({ market: 'futures', code: s, name: s.toUpperCase() });
   }
-  const digits = s.replace(/(sh|sz|bj)/i, '');
+  const digits = s.replace(/(sh|sz|bj|bk_)/i, '');
   if (!/^\d{6}$/.test(digits)) return null;
+  if (isBoardCode(digits)) {
+    return normalize({ market: 'board', code: digits, name: '' });
+  }
   if (KNOWN_INDEX[digits] && /^(sh)/i.test(s)) {
     return normalize({ market: 'index', code: digits, name: KNOWN_INDEX[digits] });
   }
@@ -104,4 +136,4 @@ function marketPhase(now = new Date()) {
   return 'after';
 }
 
-module.exports = { normalize, guess, futuresSymbol, marketFromClassify, marketPhase, KNOWN_INDEX };
+module.exports = { normalize, guess, futuresSymbol, marketFromClassify, marketPhase, isBoardCode, KNOWN_INDEX };
