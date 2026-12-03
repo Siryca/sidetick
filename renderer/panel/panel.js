@@ -108,6 +108,20 @@ function applyBehavior(cfg) {
   $('sw-login').classList.toggle('on', !!b.launchAtLogin);
 }
 
+/** 数据源选择：选项与说明都来自主进程下发的 sourceList，前端不硬编码能力表 */
+function applyDataSource(cfg) {
+  const list = cfg.sourceList || [];
+  const sel = $('s-source');
+  const cur = cfg.dataSource || 'tencent';
+  if (sel.options.length !== list.length) {
+    sel.innerHTML = list.map((s) => `<option value="${s.id}">${s.label}</option>`).join('');
+  }
+  sel.value = cur;
+  const def = list.find((s) => s.id === cur);
+  // 说明行优先写这家的短板，宽 214 的面板塞不下"能力 + 短板"两段话
+  $('h-source').textContent = def ? (def.limit || def.note) : '';
+}
+
 /* ---------------- 背景 ---------------- */
 function paintPosition() {
   const bg = $('bg');
@@ -152,6 +166,9 @@ function createCard(w) {
     <div class="r1"><span class="code"></span><span class="chg num"></span></div>
     <div class="r2"><span class="name"></span><span class="price num"></span></div>`;
   el.addEventListener('click', () => {
+    const snap = state.snapshot.get(el.dataset.id);
+    // 当前数据源不支持的品种：不出详情，避免进去看到一片空白
+    if (snap && snap.status === 'unsupported') return;
     const w2 = state.config.watchlist.find((x) => itemId(x) === el.dataset.id);
     if (!w2) return;
     const r = el.getBoundingClientRect();
@@ -182,6 +199,19 @@ function updateCard(el, w, snap) {
   const chgEl = el.querySelector('.chg');
   const price = snap?.price;
   const pct = snap?.changePct;
+
+  // 数据源不支持：压暗卡片、写明原因，不显示过期价格
+  const locked = snap && snap.status === 'unsupported';
+  el.classList.toggle('locked', !!locked);
+  el.title = locked ? (snap.message || '当前数据源不支持该品种') : '';
+
+  if (locked) {
+    priceEl.textContent = '—';
+    chgEl.textContent = '不支持';
+    chgEl.className = 'chg num flat';
+    delete el.dataset.price;
+    return;
+  }
 
   priceEl.textContent = fmtPrice(price, w.market);
   chgEl.textContent = fmtPct(pct);
@@ -336,6 +366,15 @@ function bindSettings() {
     list.classList.toggle('compact', e.target.value === 'compact');
     list.classList.toggle('comfort', e.target.value === 'comfort');
     state.config = await st.setConfig({ appearance: { density: e.target.value } });
+  });
+
+  // 切数据源：主进程会清详情缓存并全量重拉；这里先回显说明，再等配置广播
+  $('s-source').addEventListener('change', async (e) => {
+    const id = e.target.value;
+    const def = (state.config.sourceList || []).find((s) => s.id === id);
+    $('h-source').textContent = def ? (def.limit || def.note) : '';
+    state.config = await st.setConfig({ dataSource: id });
+    render();
   });
 
   $('r-poll').addEventListener('input', (e) => {
@@ -510,6 +549,7 @@ async function init() {
   state.config = await st.getConfig();
   applyAppearance(state.config);
   applyBehavior(state.config);
+  applyDataSource(state.config);
 
   const snap = await st.getSnapshot();
   if (Array.isArray(snap)) mergeSnapshot(snap);
@@ -530,6 +570,7 @@ async function init() {
     state.config = cfg;
     applyAppearance(cfg);
     applyBehavior(cfg);
+    applyDataSource(cfg);
     render();
   });
 

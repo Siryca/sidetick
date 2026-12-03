@@ -69,20 +69,40 @@ sidetick/
 
 ```
 QuoteService.refresh()
-  ├── watchlist → normalize() → { tencent, sinaSymbol, emSecid ... }
-  ├── A股/指数 → providers/tencent.js  (GBK 文本)
-  ├── 期货     → providers/sinaFutures.js
-  ├── 同花顺板块 → providers/ths.js    (JSONP, bk_ 前缀)
+  ├── watchlist → normalize() → { tencent, sinaStock, emSecid, thscode ... }
+  ├── sources.get(config.dataSource) → 选中的 provider
+  ├── 期货 → providers/sinaFutures.js（四家只有新浪有，固定走它）
+  ├── 不支持的品种 → 写 { status: 'unsupported', message } 快照
   ├── 归一化 → snapshot(Map: id → quote)
   └── 只把变化的条目 IPC 推给面板 (quotes:update)
 ```
 
-同花顺板块（`881/885/886` 开头的 88xxxx）单独一套链路，原因是这三家的代码表里没有它们：
+### 4.1 数据源注册表（sources.js）
 
-- `symbols.normalize()` 认 `market: 'board'` 或裸 `88xxxx`，产出 `thscode: 'bk_881275'`、`id: 'board:881275'`，不拼腾讯/东财代码。
-- 实时 `realhead/{bk_881275}/last.js`，字段按编号存：`10` 现价、`6` 昨收、`8/9` 高/低、`264648` 涨跌额、`199112` 涨跌幅。
-- 分时 `time/...`，K 线 `line/.../{01|11|31|52}`（日/周/月/60 分）；120 分由 60 分按**同一交易日**两根合一，避免跨午休拼出假 K。
-- 这套接口不加鉴权，但要求 `Referer: q.10jqka.com.cn`；用 `hs_` 前缀会 502，中证 930xxx 与 `830000` 取不到。
+四家 provider 的能力并不对称，这些差异只能收在一处，否则界面会各写一套判断：
+
+| id | 个股 | 指数 | 板块 | 期货 | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| `tencent` | ✓ | ✓ | — | — | 默认；分时走 `web.ifzq`，60 分走 `ifzq` 的 `mkline`（`web` 那条 301） |
+| `sina` | ✓ | ✓ | — | ✓ | A 股分时接口已下线，用 5 分钟 K 近似，返回 `granularity:'5m'` |
+| `eastmoney` | ✓ | ✓ | — | — | `push2` 实时被 TLS 重置，只能取 `trends2` 最后一点（`granularity:'1m'`） |
+| `ths` | ✓ | ✓ | ✓ | — | `hs_` 个股指数 / `bk_` 板块；上证系指数要短码映射 |
+
+- `sources.fetchRealtime(source, items)` / `fetchTrend` / `fetchKline` 是唯一入口，provider 只负责解析；不支持时抛 `err.code = 'UNSUPPORTED'`。
+- `quoteService` 把被锁的品种写成 `status:'unsupported'`，面板据此压暗并拦截点击；`detailService` 把错误原样抛给 `main.js`，再带 `code` 回给详情窗，详情窗显示提示、禁用按钮、清空旧图。
+- 期货固定新浪：`quoteService` 单独走 `futureItems`，`detailService` 在源不支持期货时切到 `sina` 并附 `note`。
+- 缓存键都带 `source.id`，切源时 `detailService.clear()` + 全量重拉，不会把旧源的数据留在界面上。
+
+### 4.2 同花顺代码体系
+
+`symbols.normalize()` 同时产出腾讯 / 新浪 / 东财 / 同花顺四套代码：
+
+- 个股：`hs_600519`；深证指数：`hs_399006`；上证系指数用短码：`000001→1A0001`、`000016→1B0016`、`000300→1B0300`、`000688→1B0688`、`000852→1B0852`、`000905→1B0905`。
+- 板块（`881/885/886` 开头）用 `bk_881275`，`id: 'board:881275'`，不拼腾讯/东财代码。
+- 实时 `realhead/{code}/last.js`，字段按编号存：`10` 现价、`6` 昨收、`8/9` 高/低、`264648` 涨跌额、`199112` 涨跌幅。
+- 分时 `time/...` 的列是「时间, 价格, 成交额, 均价, 成交量」，成交量在第 5 列；K 线 `line/.../{01|11|21}`（日/周/月），60 分个股指数用 `52`、板块用 `50`。
+- 120 分由 60 分按**同一交易日**两根合一，避免跨午休拼出假 K。
+- 要求 `Referer: q.10jqka.com.cn`；接口偶尔 502，`getPayload` 会重试一次；中证 930xxx 与 `830000` 取不到。
 
 - 轮询节奏跟着交易时段走，收盘后 60s 一次，面板蛰伏时翻倍。
 - 某个源失败不清空数据，只标 `stale`，界面显示离线角标。
@@ -127,7 +147,7 @@ npm run pack       # 绿色版：dist\SideTick-win32-x64\SideTick.exe
 $env:SIDETICK_DEMO='1'; .\node_modules\.bin\electron.cmd .
 ```
 
-会依次截图面板 / 详情各周期 / 设置 / 分组窗到 `%APPDATA%\SideTick\shots\`，并打印 `PANEL INFO`、`DETAIL INFO`。可选开关：`SIDETICK_DEMO_ADD=1`（跑添加自选回归）、`SIDETICK_DEMO_LUMA=<json>`（用指定亮度曲线验收字色翻面）。
+会依次截图面板 / 详情各周期 / 设置 / 分组窗到 `%APPDATA%\SideTick\shots\`，并打印 `PANEL INFO`、`DETAIL INFO`。可选开关：`SIDETICK_DEMO_ADD=1`（跑添加自选回归）、`SIDETICK_DEMO_LUMA=<json>`（用指定亮度曲线验收字色翻面）、`SIDETICK_DEMO_LOCK=board:881275`（打开被锁品种详情，验证提示与按钮禁用）、`SIDETICK_DEMO_SWITCH=ths`（在设置里切数据源，验证配置落盘与行情重拉）。
 
 ## 8. 改代码时的几个坑
 

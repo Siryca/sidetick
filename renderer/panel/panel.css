@@ -640,6 +640,20 @@
 .field .val { margin-left: auto; color: var(--text-primary); font-size: 10px; }
 .field .val.ok { color: #3FBF7F; font-family: inherit; }
 
+/* 设置项下方的一行说明：数据源能力、不可用原因等 */
+.hint {
+  margin: -2px 0 8px;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+  padding: 0;
+  text-align: left;
+}
+
+/* 数据源不支持该品种：卡片压暗、点击无效 */
+.card.locked { opacity: .45; }
+.card.locked .price { font-size: 11px; }
+
 /* 窄面板下滑块单独占一行，避免撑破设置页 */
 .field.range {
   height: auto;

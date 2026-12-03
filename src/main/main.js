@@ -16,6 +16,7 @@ const { DetailService } = require('./services/detailService');
 const { CaptureService } = require('./glass');
 const { LumaProbe } = require('./services/lumaProbe');
 const { normalize, marketFromClassify, guess, isBoardCode } = require('./services/symbols');
+const sources = require('./services/sources');
 const em = require('./services/providers/eastmoney');
 const ths = require('./services/providers/ths');
 
@@ -158,6 +159,8 @@ function configPayload() {
   const a = cfg.appearance || {};
   return {
     ...cfg,
+    // 数据源清单与能力说明交给界面渲染，避免前后端各写一份四家说明
+    sourceList: sources.list(),
     appearance: {
       ...a,
       theme: a.theme || 'system',
@@ -210,6 +213,10 @@ function registerIpc() {
 
   // 配置写入的唯一入口：先落盘，再按受影响的模块做副作用，最后广播给所有窗口
   ipcMain.handle(CH.CONFIG_SET, (_e, patch) => {
+    // 数据源只认注册表里有的 id，脏值直接丢掉，避免界面下拉框回显成空
+    if (patch && patch.dataSource !== undefined && !sources.list().some((s) => s.id === patch.dataSource)) {
+      delete patch.dataSource;
+    }
     const before = store.get();
     const next = store.patch(patch || {});
     if (patch && patch.appearance && patch.appearance.width !== before.appearance.width) {
@@ -226,6 +233,11 @@ function registerIpc() {
     }
     if (patch && patch.behavior && patch.behavior.pollInterval !== undefined) {
       quotes.schedule(0);
+    }
+    // 切数据源：详情缓存作废、行情立刻全量重拉一次，避免旧源的数据留在面板上
+    if (patch && patch.dataSource !== undefined && patch.dataSource !== before.dataSource) {
+      detailService.clear();
+      quotes.refresh({ broadcastAll: true });
     }
     if (patch && patch.appearance && patch.appearance.blur !== undefined) syncCapture();
     broadcastConfig();
@@ -276,7 +288,7 @@ function registerIpc() {
       detail.send(CH.DETAIL_DATA, out);
       return out;
     } catch (e) {
-      const out = { id: item.id, period, type: 'error', message: e.message };
+      const out = { id: item.id, period, type: 'error', code: e.code || 'ERROR', message: e.message };
       detail.send(CH.DETAIL_DATA, out);
       return out;
     }
@@ -424,7 +436,7 @@ app.whenReady().then(async () => {
   panel = new PanelWindow({ store });
   detail = new DetailWindow({ store });
   groups = new GroupsWindow({ store });
-  detailService = new DetailService();
+  detailService = new DetailService({ store });
   capture = new CaptureService();
   luma = new LumaProbe();
 
@@ -576,6 +588,25 @@ async function runDemo() {
       }
     }
 
+    // 自检用：SIDETICK_DEMO_LOCK=market:code 时额外打开该标的详情，
+    // 用来验收"当前数据源不支持"时的提示与按钮锁定（正常点击不会进不支持的品种）
+    const lock = process.env.SIDETICK_DEMO_LOCK;
+    if (lock) {
+      const [market, code] = String(lock).split(':');
+      const item = normalize({ market, code, name: code });
+      detail.open(item, null, panel.win.getBounds());
+      await new Promise((r) => setTimeout(r, 2600));
+      if (detail.win) {
+        const linfo = await detail.win.webContents.executeJavaScript(
+          "JSON.stringify({err: window.__lastErr || null, notice: document.getElementById('notice').textContent, hidden: document.getElementById('notice').hidden, disabled: [...document.querySelectorAll('[data-period]')].filter(b => b.disabled).length})"
+        );
+        console.log('LOCK INFO', linfo);
+        const il = await detail.win.webContents.capturePage();
+        fs.writeFileSync(path.join(out, 'detail-lock.png'), il.toPNG());
+        console.log('SHOT detail-lock', path.join(out, 'detail-lock.png'));
+      }
+    }
+
     await panel.win.webContents.executeJavaScript(
       "document.getElementById('btn-settings').click()"
     );
@@ -583,6 +614,25 @@ async function runDemo() {
     const img3 = await panel.win.webContents.capturePage();
     fs.writeFileSync(path.join(out, 'settings.png'), img3.toPNG());
     console.log('SHOT settings', path.join(out, 'settings.png'));
+
+    // 自检用：SIDETICK_DEMO_SWITCH=ths 模拟在设置里切数据源，验证配置落盘与行情重拉
+    const sw = process.env.SIDETICK_DEMO_SWITCH;
+    if (sw) {
+      await panel.win.webContents.executeJavaScript(
+        `(() => { const el = document.getElementById('s-source'); el.value = '${sw}'; el.dispatchEvent(new Event('change', { bubbles: true })); })()`
+      );
+      await new Promise((r) => setTimeout(r, 4200));
+      const swInfo = await panel.win.webContents.executeJavaScript(
+        "JSON.stringify({ds: window.__ds || null, hint: document.getElementById('h-source').textContent, cards: [...document.querySelectorAll('.card')].map(c => c.dataset.id + ':' + (c.classList.contains('locked') ? 'locked' : 'ok')).join(',')})"
+      );
+      console.log('SWITCH INFO', swInfo, 'cfg=', store.get().dataSource);
+      // 关掉设置页再截，确认卡片上的"不支持"确实解开了
+      await panel.win.webContents.executeJavaScript("document.querySelector('[data-close]').click()");
+      await new Promise((r) => setTimeout(r, 900));
+      const isw = await panel.win.webContents.capturePage();
+      fs.writeFileSync(path.join(out, 'panel-switch.png'), isw.toPNG());
+      console.log('SHOT panel-switch', path.join(out, 'panel-switch.png'));
+    }
 
     // 分组管理窗口（只截图，不改数据）
     try {

@@ -20,6 +20,21 @@ const KNOWN_INDEX = {
  */
 const BOARD_RE = /^88\d{4}$/;
 
+/**
+ * 上证系指数在同花顺是另一套短码（实测）：
+ *   000001 → 1A0001，000016 → 1B0016，000300 → 1B0300，
+ *   000688 → 1B0688，000852 → 1B0852，000905 → 1B0905。
+ * 深证 399xxx 直接用原码；中证 930xxx 同花顺这套接口取不到。
+ */
+const INDEX_THS = {
+  '000001': '1A0001',
+  '000016': '1B0016',
+  '000300': '1B0300',
+  '000688': '1B0688',
+  '000852': '1B0852',
+  '000905': '1B0905'
+};
+
 function isBoardCode(code) {
   return BOARD_RE.test(String(code || '').trim());
 }
@@ -63,6 +78,7 @@ function normalize(item) {
       tencent: null,
       emSecid: null,
       sinaSymbol: null,
+      sinaStock: null,
       thscode: `bk_${code}`,
       pricePrecision: 2
     };
@@ -71,16 +87,23 @@ function normalize(item) {
   let tencent = null;
   let emSecid = item.emSecid || null;
   let sinaSymbol = null;
+  let sinaStock = null;
 
   if (market === 'futures') {
     sinaSymbol = futuresSymbol(code);
   } else {
     const prefix = isBeijing(code) ? 'bj' : isShanghai(code, market) ? 'sh' : 'sz';
     tencent = prefix + code;
+    sinaStock = prefix + code;
     emSecid = `${prefix === 'sh' ? 1 : 0}.${code}`;
   }
 
   const pricePrecision = market === 'futures' ? 1 : market === 'index' ? 2 : 2;
+
+  // 同花顺代码：个股 hs_600519；指数 hs_1A0001 / hs_399006
+  let thscode = null;
+  if (market === 'index') thscode = `hs_${INDEX_THS[code] || code}`;
+  else if (market === 'stock') thscode = `hs_${code}`;
 
   return {
     id: `${market}:${sinaSymbol || code}`,
@@ -90,7 +113,8 @@ function normalize(item) {
     tencent,
     emSecid,
     sinaSymbol,
-    thscode: null,
+    sinaStock,
+    thscode,
     pricePrecision
   };
 }

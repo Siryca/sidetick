@@ -15,6 +15,8 @@ const DEFAULT_WATCHLIST = [
 const DEFAULT_CONFIG = {
   version: 2,
   onboarded: false,
+  // 数据源：tencent | sina | eastmoney | ths，决定面板实时行情与详情分时/K线
+  dataSource: 'tencent',
   appearance: {
     opacity: 45,          // 透明度 %：0 = 不透明，100 = 全透明
     blur: 0,              // 模糊度 %：0 = 不铺图（实时透明，默认），100 = 全模糊（0–40px）

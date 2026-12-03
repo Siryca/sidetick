@@ -4,14 +4,12 @@
  * 详情数据服务：分时 / K 线 / 指标
  * ------------------------------------------------------------------
  * 对外只有 load(item, period)：返回统一结构的走势数组，页面只负责画。
- *   - 分时（trend）走东财，期货走新浪
- *   - K 线按周期取，周/月由日线合成（接口不提供时退化为本地聚合）
- *   - 30 秒内存缓存，切周期来回点不重复打接口
+ *   - 数据来自「设置 → 数据源」选中的那一家（sources.js 统一分发）
+ *   - 该源不支持的品种/周期直接抛 UNSUPPORTED，界面据此上锁并给提示，不出空白图
+ *   - 30 秒内存缓存（缓存键带数据源 id，切源立刻失效）
  */
 
-const em = require('./providers/eastmoney');
-const sina = require('./providers/sinaFutures');
-const ths = require('./providers/ths');
+const sources = require('./sources');
 
 const CACHE_TTL = 30 * 1000;
 
@@ -75,7 +73,9 @@ function mergeIntraday(bars, n) {
 }
 
 class DetailService {
-  constructor() {
+  /** @param {{store: import('../store/config').ConfigStore}} opts */
+  constructor({ store } = {}) {
+    this.store = store;
     this.cache = new Map();
   }
 
@@ -85,38 +85,53 @@ class DetailService {
     return null;
   }
 
+  source() {
+    const id = this.store ? this.store.get().dataSource : sources.DEFAULT_ID;
+    return sources.get(id);
+  }
+
   async load(item, period) {
-    const key = `${item.id}:${period}`;
+    let source = this.source();
+    // 期货与面板保持同一条规则：所选源没有期货时固定走新浪，不锁功能
+    let note = '';
+    if (item.market === 'futures' && !sources.supports(source, 'futures')) {
+      source = sources.get('sina');
+      note = '期货固定走新浪，与所选数据源无关';
+    }
+    const key = `${source.id}:${item.id}:${period}`;
     const hit = this._cached(key);
     if (hit) return hit;
 
     let value;
     if (period === 'trend') {
-      let res;
-      if (item.market === 'futures') res = await sina.fetchTrend(item.sinaSymbol);
-      else if (item.market === 'board') res = await ths.fetchTrend(item.thscode);
-      else res = await em.fetchTrend(item.emSecid);
-      value = { type: 'trend', points: res.points || [], preClose: res.preClose || 0 };
+      const res = await sources.fetchTrend(source, item);
+      value = {
+        type: 'trend',
+        points: res.points || [],
+        preClose: res.preClose || 0,
+        granularity: res.granularity || '',
+        note
+      };
     } else {
       let bars = [];
-      if (item.market === 'board') {
-        // 同花顺直接给日/周/月/60分，120分没有就两根合一
-        if (period === 'm120') bars = mergeIntraday((await ths.fetchKline(item.thscode, 'm60')).bars, 2);
-        else bars = (await ths.fetchKline(item.thscode, period)).bars;
-      } else if (item.market === 'futures') {
-        if (period === 'day') bars = await sina.fetchDailyKline(item.sinaSymbol);
-        else if (period === 'week') bars = groupBars(await sina.fetchDailyKline(item.sinaSymbol), 'week');
-        else if (period === 'month') bars = groupBars(await sina.fetchDailyKline(item.sinaSymbol), 'month');
-        else if (period === 'm60') bars = await sina.fetchMinKline(item.sinaSymbol, 60);
-        else if (period === 'm120') bars = mergeBars(await sina.fetchMinKline(item.sinaSymbol, 60), 2);
+      if (period === 'm120') {
+        const base = (await sources.fetchKline(source, item, 'm60')).bars;
+        // 板块的 60 分钟线跨午休，按交易日合并；其余源已经是连续交易时段
+        bars = item.market === 'board' ? mergeIntraday(base, 2) : mergeBars(base, 2);
+      } else if (item.market === 'futures' && (period === 'week' || period === 'month')) {
+        const daily = (await sources.fetchKline(source, item, 'day')).bars;
+        bars = groupBars(daily, period);
       } else {
-        if (period === 'day') bars = (await em.fetchKline(item.emSecid, 101, 260)).bars;
-        else if (period === 'week') bars = (await em.fetchKline(item.emSecid, 102, 200)).bars;
-        else if (period === 'month') bars = (await em.fetchKline(item.emSecid, 103, 120)).bars;
-        else if (period === 'm60') bars = (await em.fetchKline(item.emSecid, 60, 320)).bars;
-        else if (period === 'm120') bars = mergeBars((await em.fetchKline(item.emSecid, 60, 640)).bars, 2);
+        try {
+          bars = (await sources.fetchKline(source, item, period)).bars;
+        } catch (e) {
+          // 同花顺的指数/板块月线偶发 502：退回日线按自然月聚合，别让整块图空掉
+          if (period !== 'month' || source.id !== 'ths' || item.market === 'stock') throw e;
+          const daily = (await sources.fetchKline(source, item, 'day')).bars;
+          bars = groupBars(daily, 'month');
+        }
       }
-      value = { type: 'kline', bars: bars.slice(-300) };
+      value = { type: 'kline', bars: bars.slice(-300), note };
     }
 
     this.cache.set(key, { at: Date.now(), value });

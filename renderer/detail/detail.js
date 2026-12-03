@@ -522,9 +522,19 @@ function handleData(data) {
     : (data.bars || []).length;
 
   if (data.type === 'error') {
+    // 数据源不支持该品种：明说原因并把周期按钮锁掉，别让人以为是加载慢
+    showNotice(data.message || '数据加载失败');
+    setPeriodLock(data.code === 'UNSUPPORTED');
+    // 整块不支持时把上一只票的图清掉，避免"提示归提示、图还是别人的"
+    if (data.code === 'UNSUPPORTED') clearCharts();
     state.requestKey = '';
     return;
   }
+
+  setPeriodLock(false);
+  showNotice(data.note || (data.type === 'trend' && data.granularity === '5m'
+    ? '当前数据源为新浪：分时按 5 分钟粒度绘制'
+    : ''));
 
   if (data.type === 'trend') {
     state.trend = data;
@@ -538,6 +548,38 @@ function handleData(data) {
   setMode('kline');
   if (!state.bars.length) return;
   requestAnimationFrame(() => buildChart(state.bars, state.indicator));
+}
+
+/** 图表区的提示条：传空串即隐藏 */
+function showNotice(text) {
+  const el = $('notice');
+  el.innerHTML = text || '';
+  el.hidden = !text;
+}
+
+/** 数据源不支持时，周期/指标按钮一并禁用 */
+function setPeriodLock(locked) {
+  document.querySelectorAll('[data-period]').forEach((b) => { b.disabled = locked; });
+  document.querySelectorAll('[data-ind]').forEach((b) => { b.disabled = locked; });
+}
+
+/** 把图表清空：K 线实例销毁、两张 canvas 抹掉，配合"不支持"提示用 */
+function clearCharts() {
+  if (state.chart) {
+    try { window.klinecharts.dispose(state.chart); } catch (e) { /* ignore */ }
+    state.chart = null;
+  }
+  $('kline-wrap').innerHTML = '';
+  $('trend-wrap').hidden = true;
+  $('kline-wrap').hidden = true;
+  for (const id of ['trend-canvas', 'sub-canvas']) {
+    const c = $(id);
+    if (c) {
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+    }
+  }
+  $('sub-val').textContent = '';
 }
 
 function drawSub(points) {

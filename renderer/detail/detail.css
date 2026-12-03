@@ -221,3 +221,23 @@ canvas { width: 100%; height: 100%; display: block; }
   0%, 100% { opacity: 0.25; transform: scale(0.9); }
   50% { opacity: 0.9; transform: scale(1.1); }
 }
+
+/* 数据源不支持 / 粒度提示：盖在图表区中间，不占布局 */
+.notice {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, .04);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+}
+[data-theme="dark"] .notice { background: rgba(255, 255, 255, .06); }
+.notice b { color: var(--text-primary); font-weight: 500; }
+.tabs button:disabled { opacity: .35; cursor: not-allowed; }

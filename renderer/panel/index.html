@@ -42,7 +42,7 @@
 
   <!-- 设置 -->
   <section class="sheet" id="sheet-settings">
-    <div class="sheet-head"><button class="back" data-close>←</button><span>设置</span><span class="ver">v0.2.6</span></div>
+    <div class="sheet-head"><button class="back" data-close>←</button><span>设置</span><span class="ver">v0.2.7</span></div>
     <div class="sheet-body">
       <div class="group">外观</div>
       <div class="field range"><label>透明度</label><span class="val num" id="v-opacity">45%</span><input type="range" id="r-opacity" min="0" max="100" step="1" /></div>
@@ -70,7 +70,15 @@
 
       <div class="group">数据</div>
       <div class="field"><label>自选数量</label><span class="val num" id="v-count">0</span></div>
-      <div class="field"><label>数据源</label><span class="val ok">腾讯 · 新浪 · 东财</span></div>
+      <div class="field"><label>数据源</label>
+        <select id="s-source">
+          <option value="tencent">腾讯</option>
+          <option value="sina">新浪</option>
+          <option value="eastmoney">东方财富</option>
+          <option value="ths">同花顺</option>
+        </select>
+      </div>
+      <div class="hint" id="h-source">不支持板块指数；期货固定走新浪</div>
       <div class="field"><label>毛玻璃</label><span class="val" id="v-glass">环境模糊</span></div>
 
       <div class="sheet-foot">

@@ -94,4 +94,35 @@ async function search(keyword, count = 8) {
     }));
 }
 
-module.exports = { fetchKline, fetchTrend, search, toTs };
+/* ---------------- 实时快照（东财的 push2 实时接口在本网络不通，
+ * 只能取分时曲线的最后一点，粒度是 1 分钟，界面会标注「分钟级」） ---------------- */
+const snapCache = new Map();
+
+async function fetchSnapshot(secid) {
+  const hit = snapCache.get(secid);
+  if (hit && Date.now() - hit.at < 3000) return hit.v;
+
+  const t = await fetchTrend(secid);
+  const pts = t.points || [];
+  const last = pts[pts.length - 1];
+  let v = null;
+  if (last) {
+    const prices = pts.map((p) => p.price).filter((n) => Number.isFinite(n));
+    v = {
+      name: t.name || '',
+      price: last.price,
+      preClose: t.preClose || 0,
+      high: Math.max(...prices),
+      low: Math.min(...prices),
+      open: pts[0].price,
+      volume: last.volume || 0,
+      change: last.price - (t.preClose || last.price),
+      changePct: t.preClose ? ((last.price - t.preClose) / t.preClose) * 100 : 0,
+      granularity: '1m'
+    };
+  }
+  snapCache.set(secid, { at: Date.now(), v });
+  return v;
+}
+
+module.exports = { fetchKline, fetchTrend, fetchSnapshot, search, toTs };
