@@ -1,8 +1,17 @@
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, globalShortcut, screen, nativeImage, ipcMain, nativeTheme, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, globalShortcut, screen, nativeImage, ipcMain, nativeTheme, session, powerMonitor, shell, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
+
+// 旧版 pack.ps1 目录绿色包不带 node_modules；延迟 require，避免绿色版启动直接崩。
+// NSIS / portable 正式包由 electron-builder 自动带入生产依赖。
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch (error) {
+  console.warn('[update] electron-updater unavailable:', error.message);
+}
 
 const DEMO = process.env.SIDETICK_DEMO === '1';
 
@@ -15,14 +24,14 @@ const { QuoteService } = require('./services/quoteService');
 const { DetailService } = require('./services/detailService');
 const { CaptureService } = require('./glass');
 const { LumaProbe } = require('./services/lumaProbe');
-const { normalize, marketFromClassify, guess, isBoardCode } = require('./services/symbols');
+const { UpdateService } = require('./services/updateService');
+const { normalize, guess } = require('./services/symbols');
 const sources = require('./services/sources');
-const em = require('./services/providers/eastmoney');
-const ths = require('./services/providers/ths');
+const searchService = require('./services/searchService');
 
 // 防止窗口被判定为"被遮挡"而降帧
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
-app.setAppUserModelId('com.sidetick.app');
+app.setAppUserModelId('com.siryca.sidetick');
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -35,6 +44,8 @@ let quotes;
 let detailService;
 let capture;
 let luma;
+let updates;
+let updateState = null;
 let tray = null;
 let leaveAt = 0;
 let cursorTimer = null;
@@ -57,22 +68,60 @@ function buildTrayIcon() {
   return nativeImage.createFromBuffer(buf, { width: w, height: h });
 }
 
+function openUpdateRelease() {
+  const url = updates ? updates.getReleaseUrl() : 'https://github.com/Siryca/sidetick/releases/latest';
+  shell.openExternal(url).catch((e) => console.log('[update] open release failed', e.message));
+}
+
+/** 托盘菜单同时承担「静默更新」的提示与动作入口 */
+function rebuildTray() {
+  if (!tray) return;
+  const pinned = store.get().behavior.pinned;
+  const u = updateState;
+  const items = [
+    { label: panel.state === 'hidden' ? '显示面板' : '隐藏面板', click: () => togglePanel() },
+    { label: pinned ? '取消钉住' : '钉住面板', click: () => setPinned(!pinned) },
+    { type: 'separator' }
+  ];
+
+  if (!u) {
+    items.push({ label: '检查更新…', click: () => { if (updates) updates.check({ manual: true }).catch(() => {}); openSettings(); } });
+  } else if (u.status === 'ready') {
+    items.push({ label: `重启并更新到 v${u.latestVersion || ''}`, click: () => updates.install() });
+  } else if (u.status === 'available') {
+    items.push({ label: `下载更新 v${u.latestVersion || ''}`, click: () => updates.download().catch(() => {}) });
+  } else if (u.status === 'downloading') {
+    items.push({ label: `正在下载更新 ${u.progress || 0}%`, enabled: false });
+  } else if (u.status === 'checking') {
+    items.push({ label: '正在检查更新…', enabled: false });
+  } else if (u.status === 'installing') {
+    items.push({ label: '正在安装更新…', enabled: false });
+  } else if (u.portable) {
+    items.push({ label: '下载新版本…', click: () => openUpdateRelease() });
+  } else if (u.status === 'disabled') {
+    items.push({ label: u.disabledReason === 'dev' ? '检查更新（开发模式不可用）' : '检查更新（当前版本不支持）', enabled: false });
+  } else {
+    items.push({ label: '检查更新…', click: () => { if (updates) updates.check({ manual: true }).catch(() => {}); openSettings(); } });
+  }
+
+  items.push(
+    { type: 'separator' },
+    { label: '设置…', click: () => openSettings() },
+    { label: '退出', click: () => { app.isQuitting = true; app.quit(); } }
+  );
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+  const tip = u && u.latestVersion && (u.status === 'available' || u.status === 'ready')
+    ? `SideTick · 新版本 v${u.latestVersion}`
+    : `SideTick · 侧影盯盘 v${app.getVersion()}`;
+  tray.setToolTip(tip);
+}
+
 function createTray() {
   tray = new Tray(buildTrayIcon());
   tray.setToolTip('SideTick · 侧影盯盘');
-  const rebuild = () => {
-    const pinned = store.get().behavior.pinned;
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: panel.state === 'hidden' ? '显示面板' : '隐藏面板', click: () => togglePanel() },
-      { label: pinned ? '取消钉住' : '钉住面板', click: () => setPinned(!pinned) },
-      { type: 'separator' },
-      { label: '设置…', click: () => openSettings() },
-      { label: '退出', click: () => { app.isQuitting = true; app.quit(); } }
-    ]));
-  };
-  rebuild();
+  rebuildTray();
   tray.on('click', () => togglePanel());
-  tray.on('right-click', rebuild);
+  tray.on('right-click', rebuildTray);
 }
 
 function isInside(p, b, pad = 2) {
@@ -176,6 +225,13 @@ function broadcastConfig() {
   if (groups) groups.send(CH.CONFIG_UPDATE, cfg);
 }
 
+/** 更新状态只发给面板设置页；同时刷新托盘菜单里的提示 */
+function broadcastUpdate(state) {
+  updateState = state;
+  if (panel) panel.send(CH.UPDATE_STATE, state);
+  rebuildTray();
+}
+
 /** 系统深浅色变化时，跟随模式要立刻重绘 */
 function watchSystemTheme() {
   nativeTheme.on('updated', () => {
@@ -216,7 +272,7 @@ function registerIpc() {
     // 入参只接受普通对象，顺便挡掉超大 payload（渲染进程被注入时的第一道闸）
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return configPayload();
     if (JSON.stringify(patch).length > 256 * 1024) return configPayload();
-    const ALLOWED = new Set(['dataSource', 'appearance', 'behavior', 'indicators', 'shortcuts', 'watchlist', 'groups', 'activeGroup', 'onboarded']);
+    const ALLOWED = new Set(['dataSource', 'appearance', 'behavior', 'indicators', 'shortcuts', 'watchlist', 'groups', 'activeGroup', 'onboarded', 'updates']);
     for (const key of Object.keys(patch)) if (!ALLOWED.has(key)) delete patch[key];
     // 数据源只认注册表里有的 id，脏值直接丢掉，避免界面下拉框回显成空
     if (patch && patch.dataSource !== undefined && !sources.list().some((s) => s.id === patch.dataSource)) {
@@ -245,8 +301,23 @@ function registerIpc() {
       quotes.refresh({ broadcastAll: true });
     }
     if (patch && patch.appearance && patch.appearance.blur !== undefined) syncCapture();
+    // 更新设置由 UpdateService 自己收敛到 updater，并广播新的状态
+    if (patch && patch.updates) updates?.refreshConfig();
     broadcastConfig();
     return configPayload();
+  });
+
+  ipcMain.handle(CH.UPDATE_GET_STATE, () => updates?.getState() || null);
+  ipcMain.handle(CH.UPDATE_CHECK, () => updates?.check({ manual: true }) || null);
+  ipcMain.handle(CH.UPDATE_DOWNLOAD, () => updates?.download() || null);
+  ipcMain.handle(CH.UPDATE_INSTALL, () => (updates ? updates.install() : false));
+  ipcMain.handle(CH.UPDATE_SKIP, (_e, version) => {
+    const v = typeof version === 'string' ? version.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 32) : '';
+    return updates?.skipVersion(v) || null;
+  });
+  ipcMain.handle(CH.UPDATE_OPEN_RELEASE, () => {
+    openUpdateRelease();
+    return true;
   });
 
   ipcMain.handle(CH.QUOTES_SNAPSHOT, () => quotes.getSnapshot());
@@ -305,30 +376,25 @@ function registerIpc() {
     // 搜索词限长并去掉控制字符，避免把奇怪内容拼进第三方 URL
     const kw = String(keyword || '').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 32);
     if (!kw) return [];
-
-    // 同花顺板块：东财搜不到这套代码，直接按代码问同花顺要名字
-    const boardCode = kw.replace(/^bk_/i, '');
-    if (isBoardCode(boardCode)) {
-      let name = boardCode;
-      try {
-        const [r] = await ths.fetchRealtime([normalize({ market: 'board', code: boardCode, name: boardCode })]);
-        if (r && r.quote && r.quote.name) name = r.quote.name;
-      } catch { /* 拿不到名字就先显示代码 */ }
-      return [{ code: boardCode, name, market: 'board', exchange: '', emSecid: null }];
-    }
-
-    try {
-      const rows = await em.search(kw, 8);
-      return rows.map((r) => ({
-        code: r.code,
-        name: r.name,
-        market: marketFromClassify(r.classify),
-        exchange: r.exchange,
-        emSecid: r.emSecid
-      }));
-    } catch {
+    const fallbackRows = () => {
       const g = guess(kw);
-      return g ? [{ code: g.code, name: g.name, market: g.market, exchange: '', emSecid: g.emSecid }] : [];
+      return g ? [{
+        code: g.code,
+        name: g.name,
+        assetType: g.assetType,
+        market: 'CN',
+        exchange: '',
+        emSecid: g.emSecid,
+        thscode: g.thscode,
+        codes: g.codes,
+        source: 'fallback'
+      }] : [];
+    };
+    try {
+      const rows = await searchService.search(kw, store.get().dataSource);
+      return rows.length ? rows : fallbackRows();
+    } catch {
+      return fallbackRows();
     }
   });
 
@@ -458,6 +524,13 @@ app.whenReady().then(async () => {
   detailService = new DetailService({ store });
   capture = new CaptureService();
   luma = new LumaProbe();
+  updates = new UpdateService({
+    app,
+    autoUpdater,
+    store,
+    net,
+    onState: broadcastUpdate
+  });
 
   watchSystemTheme();
 
@@ -489,6 +562,8 @@ app.whenReady().then(async () => {
 
   registerIpc();
   createTray();
+  updates.init();
+  powerMonitor.on('resume', () => updates?.onResume());
   registerShortcuts();
   startCursorWatch();
   quotes.start();
@@ -523,6 +598,7 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (updates) updates.dispose();
   if (capture) capture.stop();
   if (luma) luma.stop();
   if (cursorTimer) clearInterval(cursorTimer);
@@ -656,6 +732,15 @@ async function runDemo() {
     const img3 = await panel.win.webContents.capturePage();
     fs.writeFileSync(path.join(out, 'settings.png'), img3.toPNG());
     console.log('SHOT settings', path.join(out, 'settings.png'));
+
+    // 设置页很长，额外截一张滚到底部的更新分组，方便验收
+    await panel.win.webContents.executeJavaScript(
+      "(() => { const b = document.querySelector('#sheet-settings .sheet-body'); b.scrollTop = b.scrollHeight; })()"
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const img3b = await panel.win.webContents.capturePage();
+    fs.writeFileSync(path.join(out, 'settings-update.png'), img3b.toPNG());
+    console.log('SHOT settings-update', path.join(out, 'settings-update.png'));
 
     // 自检用：SIDETICK_DEMO_SWITCH=ths 模拟在设置里切数据源，验证配置落盘与行情重拉
     const sw = process.env.SIDETICK_DEMO_SWITCH;

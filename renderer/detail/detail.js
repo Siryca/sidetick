@@ -20,7 +20,7 @@ const state = {
   requestKey: ''
 };
 
-const MARKETS = { stock: 'A股', index: '指数', futures: '期货' };
+const MARKETS = { stock: 'A股', index: '指数', board: '板块', futures: '期货' };
 
 /* ---------------- 头部 ---------------- */
 function paintQuote(q) {

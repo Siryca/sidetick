@@ -15,6 +15,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | [ARCHITECTURE.md](dev/ARCHITECTURE.md) | 程序结构：目录分层、窗口、配置模型、行情链路、IPC、构建与踩坑 |
+| [AUTO-UPDATE.md](dev/AUTO-UPDATE.md) | 自动更新设计：NSIS + electron-updater、状态机、IPC、UI、发布与回滚 |
 
 ## 根目录
 

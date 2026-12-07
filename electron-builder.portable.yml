@@ -1,0 +1,15 @@
+# 绿色版：不做静默自替换，只保留「检查更新 / 打开下载页」
+extends: ./electron-builder.base.yml
+
+extraMetadata:
+  autoUpdate: false
+
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+  artifactName: SideTick-${version}-portable.${ext}
+
+portable:
+  requestExecutionLevel: user

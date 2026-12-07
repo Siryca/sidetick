@@ -43,7 +43,7 @@
 
   <!-- 设置 -->
   <section class="sheet" id="sheet-settings">
-    <div class="sheet-head"><button class="back" data-close>←</button><span>设置</span><span class="ver">v0.3.0</span></div>
+    <div class="sheet-head"><button class="back" data-close>←</button><span>设置</span><span class="ver" id="app-version">v0.4.0</span></div>
     <div class="sheet-body">
       <div class="group">外观</div>
       <div class="field range"><label>透明度</label><span class="val num" id="v-opacity">45%</span><input type="range" id="r-opacity" min="0" max="100" step="1" /></div>
@@ -91,6 +91,16 @@
       <div class="field"><label>BOLL</label><input class="num mini" id="i-boll" placeholder="20,2" /></div>
       <div class="field"><label>VOL</label><input class="num mini" id="i-vol" placeholder="5,10" /></div>
       <div class="hint" id="h-ind">改完自动保存，详情窗即时生效</div>
+
+      <div class="group">软件更新</div>
+      <div class="field"><label>当前版本</label><span class="val num" id="v-version">v0.4.0</span></div>
+      <div class="field"><label>检查更新</label><button class="btn mini" id="btn-update-check">检查</button></div>
+      <div class="hint" id="h-update">正在读取更新状态…</div>
+      <div class="update-progress" id="update-progress" hidden><i></i></div>
+      <div class="update-actions" id="update-actions"></div>
+      <div class="field"><label>自动检查</label><div class="switch" id="sw-update-check"><i></i></div></div>
+      <div class="field"><label>自动下载</label><div class="switch" id="sw-update-download"><i></i></div></div>
+      <div class="field"><label>退出时安装</label><div class="switch" id="sw-update-install"><i></i></div></div>
 
       <div class="sheet-foot">
         <button class="btn" id="btn-export">导出配置</button>

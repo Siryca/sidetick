@@ -15,12 +15,14 @@ export function esc(v) {
 }
 
 /**
- * 自选条目的唯一键：市场 + 代码
+ * 自选条目的唯一键：品种 + 代码
  * 期货代码统一大写（rb0 / RB0 视为同一个）
+ * assetType 是搜索候选的新字段；自选配置里仍用 market 表示品种类型，两者兼容。
  */
 export function itemId(w) {
-  const code = w.market === 'futures' ? String(w.code).toUpperCase() : String(w.code);
-  return `${w.market}:${code}`;
+  const type = w.assetType || w.market;
+  const code = type === 'futures' ? String(w.code).toUpperCase() : String(w.code);
+  return `${type}:${code}`;
 }
 
 /** 配置里 theme 可能是 dark | light | system，实际生效值由主进程算好放在 resolvedTheme */

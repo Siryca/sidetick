@@ -42,7 +42,9 @@ const M60 = { board: '50', other: '52' };
 /** 代码 → 周期号 */
 function periodCode(code, period) {
   const board = String(code).startsWith('bk_');
-  if (period === 'm60') return board ? M60.board : M60.other;
+  // 全球指数（gzs_/hk_）的 60 分钟线用 50，和板块一样；用 52 会 502
+  const global = /^(gzs_|hk_)/.test(String(code));
+  if (period === 'm60') return board || global ? M60.board : M60.other;
   if (period === 'm5') return board ? M5.board : PERIOD.m1;
   return PERIOD[period] || PERIOD.day;
 }
@@ -86,8 +88,10 @@ let conceptListPromise = null;   // Map<名称, 详情页 id>
 
 function normName(s) {
   return String(s || '')
-    .replace(/\s+/g, '')
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[（(].*?[）)]/g, '')
     .replace(/(板块|概念|行业|指数)$/g, '')
+    .replace(/[ⅠⅡⅢⅣⅤⅥ]+$/g, '')
     .trim();
 }
 
@@ -114,7 +118,7 @@ function industryList() {
         const html = await fetchText(`${WEB}/thshy/`);
         const re = /code\/(\d{6})\/[^>]*>([^<]{1,24})</g;
         let m;
-        while ((m = re.exec(html))) map.set(normName(m[2]), m[1]);
+        while ((m = re.exec(html))) map.set(normName(m[2]), { code: m[1], name: m[2] });
       } catch (e) { /* 页面挂了就走概念兜底 */ }
       return map;
     })();
@@ -131,7 +135,7 @@ function conceptList() {
         const html = await fetchText(`${WEB}/gn/`);
         const re = /gn\/detail\/code\/(\d+)\/"[^>]*>([^<]{1,24})</g;
         let m;
-        while ((m = re.exec(html))) map.set(normName(m[2]), m[1]);
+        while ((m = re.exec(html))) map.set(normName(m[2]), { id: m[1], name: m[2] });
       } catch (e) { /* ignore */ }
       return map;
     })();
@@ -155,26 +159,90 @@ async function resolveByName(name) {
 
   let code = null;
   const ind = await industryList();
-  if (ind.has(key)) code = ind.get(key);
+  const indHit = ind.get(key);
+  if (indHit) code = indHit.code;
 
   if (!code) {
     const gn = await conceptList();
-    let detail = gn.get(key);
+    let hit = gn.get(key);
     // 模糊兜底：输入“机器人”能落到“机器人概念”，只在唯一命中时采用
-    if (!detail) {
+    if (!hit) {
       const cands = [];
-      for (const [n, id] of gn) if (n.includes(key) || key.includes(n)) cands.push([n, id]);
-      if (cands.length === 1) detail = cands[0][1];
+      for (const [n, info] of gn) if (n.includes(key) || key.includes(n)) cands.push([n, info]);
+      if (cands.length === 1) hit = cands[0][1];
       else if (cands.length > 1) {
         cands.sort((a, b) => a[0].length - b[0].length);
-        detail = cands[0][1];
+        hit = cands[0][1];
       }
     }
-    if (detail) code = await conceptQuoteCode(detail);
+    if (hit) code = await conceptQuoteCode(hit.id);
   }
 
   nameCache.set(key, { at: Date.now(), code });
   return code;
+}
+
+/** 名称是不是代码本身（用户直接敲 881155 / BK1184 时，不能拿它去和实时名称做相等校验） */
+function isCodeLikeName(name) {
+  return /^(?:\d{6}|BK\d{3,6}|H\d{4,6}|800\d{3})$/i.test(String(name || '').trim());
+}
+
+/**
+ * 88xxxx 板块代码直接查：不经过 codeFor 的名称校验，直接拿实时返回的真实名称。
+ * 只认网页行情用的 88xxxx；BK1184/H30590/800005 是客户端别名，交给上层用东财名称反查。
+ */
+async function fetchBoardByCode(raw) {
+  const code = String(raw || '').replace(/^bk_/i, '').trim();
+  if (!/^88\d{4}$/.test(code)) return null;
+  try {
+    const q = await fetchOneRealtime(`bk_${code}`);
+    if (!q) return null;
+    return { code, name: q.name || code, thscode: `bk_${code}`, quote: q };
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * 板块名称搜索：行业页直接有 88xxxx，概念页先拿详情 id，命中后再解析成 88xxxx。
+ * 只给搜索用，不替代 resolveByName 的单结果反查。
+ * @returns {Promise<Array<{code:string,name:string,thscode:string}>>}
+ */
+async function searchBoards(keyword, limit = 8) {
+  const key = normName(keyword);
+  if (!key || /^\d{6}$/.test(key)) return [];
+  const [inds, cons] = await Promise.all([industryList(), conceptList()]);
+  const out = [];
+  const seen = new Set();
+
+  const add = (name, info, kind) => {
+    const n = normName(name);
+    if (!n) return;
+    let score = 3;
+    if (n === key) score = 0;
+    else if (n.startsWith(key)) score = 1;
+    else if (n.includes(key) || key.includes(n)) score = 2;
+    else return;
+    const dedupe = info.code ? `i:${info.code}` : `c:${info.id}`;
+    if (seen.has(dedupe)) return;
+    seen.add(dedupe);
+    out.push({ name, code: info.code || null, detailId: info.id || null, kind, score, len: n.length });
+  };
+
+  for (const [n, info] of inds) add(info.name || n, info, 'industry');
+  for (const [n, info] of cons) add(info.name || n, info, 'concept');
+
+  out.sort((a, b) => a.score - b.score || a.len - b.len || a.name.localeCompare(b.name, 'zh'));
+  const top = out.slice(0, Math.max(1, limit));
+  const rows = await Promise.all(top.map(async (c) => {
+    if (c.code) return { code: c.code, name: c.name, thscode: `bk_${c.code}` };
+    if (!c.detailId) return null;
+    const code = await conceptQuoteCode(c.detailId);
+    return code ? { code, name: c.name, thscode: `bk_${code}` } : null;
+  }));
+  const uniq = new Map();
+  for (const row of rows) if (row && !uniq.has(row.code)) uniq.set(row.code, row);
+  return [...uniq.values()];
 }
 
 /** 两个名字是否指同一个板块（允许一边带“概念/板块”后缀） */
@@ -197,7 +265,9 @@ async function codeFor(item) {
 
   let result = null;
   const direct = item.thscode;
-  if (direct && item.name) {
+  // 名称本身就是代码时（直接搜 881155），不做名称相等校验，直接信任这个代码；
+  // 名称是中文时仍校验，防止旧配置里的代码已经改指到别的板块。
+  if (direct && item.name && !isCodeLikeName(item.name)) {
     try {
       const q = await fetchOneRealtime(direct);
       if (q && sameName(q.name, item.name)) result = direct;
@@ -370,4 +440,7 @@ async function fetchKline(code, period) {
   return { name: j.name || '', bars: synth ? mergeBars(bars, synth[1]) : bars };
 }
 
-module.exports = { fetchRealtime, fetchTrend, fetchKline, codeFor, resolveByName };
+module.exports = {
+  fetchRealtime, fetchTrend, fetchKline, codeFor, resolveByName,
+  searchBoards, fetchBoardByCode, normName
+};

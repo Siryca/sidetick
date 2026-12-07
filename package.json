@@ -1,7 +1,7 @@
 {
   "name": "sidetick",
   "productName": "SideTick",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "SideTick — 侧边静默盯盘：吸附屏幕边缘、可一键隐身的极简行情面板",
   "main": "src/main/main.js",
   "author": "Siryca",
@@ -17,14 +17,18 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
+    "test": "node --test \"test/*.test.js\"",
     "pack": "pwsh -NoProfile -File scripts/pack.ps1",
-    "dist": "electron-builder --win portable --x64"
+    "dist": "electron-builder --config electron-builder.nsis.yml --win nsis --x64 --publish never",
+    "dist:portable": "electron-builder --config electron-builder.portable.yml --win portable --x64 --publish never",
+    "release": "electron-builder --config electron-builder.nsis.yml --win nsis --x64 --publish always"
   },
   "devDependencies": {
     "electron": "45.5.0",
     "electron-builder": "latest"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "klinecharts": "9.8.12"
   }
 }

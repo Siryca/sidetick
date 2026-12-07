@@ -655,6 +655,38 @@
   outline: none;
 }
 .field .mini:focus { border-color: var(--accent, #4E8CFF); }
+.field .btn { margin-left: auto; }
+
+/* 软件更新：状态行 + 进度条 + 按状态出现的操作按钮 */
+.update-progress {
+  height: 3px;
+  margin: 2px 0 7px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.update-progress[hidden] { display: none; }
+
+.update-progress i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: #5B8DEF;
+  transition: width 0.2s ease;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.update-actions:empty { display: none; }
+
+.update-actions .btn { margin-left: 0; }
 
 /* 设置项下方的一行说明：数据源能力、不可用原因等 */
 .hint {

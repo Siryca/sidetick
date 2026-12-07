@@ -13,7 +13,8 @@ const state = {
   ctxId: null,
   settingsOpen: false,
   addOpen: false,
-  luma: null
+  luma: null,
+  update: null
 };
 
 const nodeById = new Map();
@@ -132,6 +133,96 @@ function applyIndicators(cfg) {
   set('i-rsi', ind.rsi || [6, 12, 24]);
   set('i-boll', ind.boll || [20, 2]);
   set('i-vol', ind.vol || [5, 10]);
+}
+
+/* ---------------- 软件更新 ---------------- */
+function setUpdateActions(actions) {
+  const box = $('update-actions');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const [label, action] of actions) {
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.textContent = label;
+    btn.dataset.updateAction = action;
+    box.appendChild(btn);
+  }
+}
+
+/**
+ * 更新状态展示。主进程给的是完整状态快照，不在前端推断版本高低，
+ * 这样 portable / dev / 自动下载中的边界只维护一份。
+ */
+function applyUpdateState(u) {
+  if (!u) return;
+  state.update = u;
+  const version = u.currentVersion || '0.0.0';
+  $('app-version').textContent = `v${version}`;
+  $('v-version').textContent = `v${version}`;
+  $('sw-update-check').classList.toggle('on', u.autoCheck !== false);
+  $('sw-update-download').classList.toggle('on', u.autoDownload !== false);
+  $('sw-update-install').classList.toggle('on', u.installOnQuit !== false);
+
+  const progress = $('update-progress');
+  const bar = progress.querySelector('i');
+  const status = u.status;
+  const latest = u.latestVersion ? `v${u.latestVersion}` : '';
+  const isDownloading = status === 'downloading';
+  progress.hidden = !isDownloading;
+  bar.style.width = `${Math.max(0, Math.min(100, Number(u.progress) || 0))}%`;
+
+  let text = '';
+  let actions = [];
+  if (u.portable) {
+    text = '绿色版不支持静默自替换；可下载安装版覆盖，配置会保留。';
+    actions = [['下载新版本', 'release']];
+  } else if (status === 'disabled') {
+    text = u.disabledReason === 'dev'
+      ? '开发模式不检查更新；打包成 NSIS 安装版后可用。'
+      : u.disabledReason === 'unavailable'
+        ? '更新组件缺失，请重新安装 SideTick。'
+        : '当前版本不支持在线更新。';
+    actions = [['查看发布页', 'release']];
+  } else if (status === 'checking') {
+    text = '正在检查更新…';
+  } else if (status === 'available') {
+    text = u.skipped
+      ? `已跳过 ${latest}，仍可手动下载。`
+      : `发现新版本 ${latest}，可下载更新。`;
+    actions = [
+      ['下载更新', 'download'],
+      ['跳过此版本', 'skip'],
+      ['查看说明', 'release']
+    ];
+    if (u.skipped) actions = [['下载此版本', 'download'], ['查看说明', 'release']];
+  } else if (status === 'downloading') {
+    text = `正在下载 ${latest} · ${Math.round(Number(u.progress) || 0)}%`;
+  } else if (status === 'ready') {
+    text = u.installOnQuit === false
+      ? `${latest} 已下载，点击“重启并更新”完成安装。`
+      : `${latest} 已下载，退出 SideTick 时自动安装。`;
+    actions = [['重启并更新', 'install']];
+  } else if (status === 'installing') {
+    text = '正在安装更新，应用即将退出…';
+  } else if (status === 'error') {
+    text = `检查更新失败：${u.error?.message || '请稍后重试'}`;
+    actions = [['重试', 'check'], ['查看发布页', 'release']];
+  } else if (u.skipped && latest) {
+    text = `已跳过 ${latest}。`;
+    actions = [['下载此版本', 'download'], ['查看说明', 'release']];
+  } else {
+    text = u.lastCheckedAt ? '当前已是最新版本。' : '尚未检查更新。';
+  }
+
+  $('h-update').textContent = text;
+  setUpdateActions(actions);
+
+  const checkBtn = $('btn-update-check');
+  checkBtn.textContent = u.portable ? '下载' : status === 'checking' ? '检查中…' : '检查';
+  checkBtn.disabled = !u.portable && (
+    ['checking', 'downloading', 'installing'].includes(status) ||
+    (status === 'disabled' && u.disabledReason === 'dev')
+  );
 }
 
 /* ---------------- 背景 ---------------- */
@@ -415,6 +506,39 @@ function bindSettings() {
     $('sw-login').classList.toggle('on', !!state.config.behavior.launchAtLogin);
   });
 
+  // 更新开关：先即时回显，再等主进程把 UpdateService 的新状态广播回来
+  for (const [id, key] of [
+    ['sw-update-check', 'autoCheck'],
+    ['sw-update-download', 'autoDownload'],
+    ['sw-update-install', 'installOnQuit']
+  ]) {
+    $(id).addEventListener('click', async () => {
+      const current = state.config.updates && state.config.updates[key] !== false;
+      const next = !current;
+      $(id).classList.toggle('on', next);
+      state.config = await st.setConfig({ updates: { [key]: next } });
+    });
+  }
+
+  $('btn-update-check').addEventListener('click', async () => {
+    if (!st.updates) return;
+    const u = state.update;
+    if (u?.portable) return st.updates.openRelease();
+    if (u?.status === 'disabled') return;
+    await st.updates.check();
+  });
+
+  $('update-actions').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-update-action]');
+    if (!btn || !st.updates) return;
+    const action = btn.dataset.updateAction;
+    if (action === 'download') await st.updates.download();
+    else if (action === 'install') st.updates.install();
+    else if (action === 'skip') await st.updates.skip(state.update?.latestVersion);
+    else if (action === 'release') await st.updates.openRelease();
+    else if (action === 'check') await st.updates.check();
+  });
+
   $('btn-export').addEventListener('click', async () => {
     const text = JSON.stringify(state.config, null, 2);
     try {
@@ -450,7 +574,28 @@ function bindSettings() {
 
 /* ---------------- 添加自选 ---------------- */
 let searchTimer = null;
+let searchSeq = 0;
 let lastResults = [];
+
+function scheduleSearch(kw, delay = 300) {
+  if (searchTimer) clearTimeout(searchTimer);
+  const value = String(kw || '').trim();
+  if (!value) {
+    searchSeq += 1;
+    lastResults = [];
+    renderResults([]);
+    return;
+  }
+  searchTimer = setTimeout(async () => {
+    const seq = ++searchSeq;
+    let rows = [];
+    try { rows = await st.search(value); } catch { rows = []; }
+    // 快速输入时只认最后一次请求，避免旧结果覆盖新结果
+    if (seq !== searchSeq) return;
+    lastResults = rows || [];
+    renderResults(lastResults);
+  }, delay);
+}
 
 function bindAdd() {
   $('btn-add').addEventListener('click', () => {
@@ -459,17 +604,7 @@ function bindAdd() {
   });
 
   $('search-input').addEventListener('input', (e) => {
-    const kw = e.target.value.trim();
-    if (searchTimer) clearTimeout(searchTimer);
-    if (!kw) {
-      renderResults([]);
-      return;
-    }
-    searchTimer = setTimeout(async () => {
-      const rows = await st.search(kw);
-      lastResults = rows || [];
-      renderResults(lastResults);
-    }, 300);
+    scheduleSearch(e.target.value);
   });
 
   $('search-input').addEventListener('keydown', (e) => {
@@ -485,13 +620,26 @@ function bindAdd() {
   });
 }
 
+function sameItem(w, r) {
+  if (itemId(w) === itemId(r)) return true;
+  // 同一板块可能一边是 881155、一边是 BK0475，按已解析的源代码判重
+  const thsCode = String(r.codes?.ths || '').replace(/^bk_/i, '');
+  const emCode = String(r.emSecid || '').split('.').pop();
+  if (thsCode && String(w.code) === thsCode) return true;
+  if (emCode && String(w.code) === emCode) return true;
+  if (r.codes && r.codes.ths && w.thscode === r.codes.ths) return true;
+  if (r.emSecid && w.emSecid === r.emSecid) return true;
+  return false;
+}
+
 function renderResults(rows) {
   const box = $('results');
   box.innerHTML = rows.map((r, i) => {
-    const added = (state.config?.watchlist || []).some((w) => itemId(w) === itemId(r));
-    const tag = r.market === 'index' ? '指数'
-      : r.market === 'futures' ? '期货'
-        : r.market === 'board' ? '板块'
+    const added = (state.config?.watchlist || []).some((w) => sameItem(w, r));
+    const type = r.assetType || r.market;
+    const tag = type === 'index' ? '指数'
+      : type === 'futures' ? '期货'
+        : type === 'board' ? '板块'
           : (r.exchange || 'A股');
     return `<div class="res${added ? ' done' : ''}" data-idx="${i}">
       <span class="rc">${esc(r.code)}</span>
@@ -505,8 +653,14 @@ function renderResults(rows) {
 async function addItem(r) {
   if (!r) return;
   const list = [...(state.config.watchlist || [])];
-  if (list.some((w) => itemId(w) === itemId(r))) return;
-  list.push({ market: r.market, code: r.code, name: r.name });
+  if (list.some((w) => sameItem(w, r))) return;
+  const type = r.assetType || r.market;
+  const item = { market: type, code: r.code, name: r.name };
+  // 搜索阶段已经解析出的源代码原样保存，normalize() 不再二次猜
+  if (r.emSecid) item.emSecid = r.emSecid;
+  if (r.thscode) item.thscode = r.thscode;
+  if (r.codes) item.codes = r.codes;
+  list.push(item);
   state.config = await st.setConfig({ watchlist: list });
   await st.requestQuotes();
   render();
@@ -583,6 +737,11 @@ async function init() {
   applyDataSource(state.config);
   applyIndicators(state.config);
 
+  if (st.updates) {
+    st.updates.onState(applyUpdateState);
+    applyUpdateState(await st.updates.getState());
+  }
+
   const snap = await st.getSnapshot();
   if (Array.isArray(snap)) mergeSnapshot(snap);
   render();
@@ -599,12 +758,17 @@ async function init() {
   });
 
   st.onConfig((cfg) => {
+    const prevSource = state.config?.dataSource;
     state.config = cfg;
     applyAppearance(cfg);
     applyBehavior(cfg);
     applyDataSource(cfg);
     applyIndicators(cfg);
     render();
+    // 加自选面板开着时切数据源：用新源重跑当前关键词
+    if (prevSource && cfg.dataSource !== prevSource && $('sheet-add').classList.contains('open')) {
+      scheduleSearch($('search-input').value, 0);
+    }
   });
 
   st.onFrame((frame) => deliverFrame(frame));

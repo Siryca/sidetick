@@ -10,7 +10,7 @@ sidetick/
 │   ├── main/
 │   │   ├── main.js           应用入口：生命周期、IPC 注册、托盘、快捷键、自检
 │   │   ├── windows/          三个窗口
-│   │   ├── services/         行情、详情、亮度采样、数据源适配
+│   │   ├── services/         行情、详情、亮度采样、数据源适配、在线更新
 │   │   └── store/            配置读写与默认值
 │   ├── preload/preload.js    渲染层唯一能力出口
 │   └── shared/constants.js   频道名、周期枚举、窗口尺寸（主进程与 preload 都引它）
@@ -21,7 +21,9 @@ sidetick/
 │   ├── shared/core.js    三个页面共用的小工具
 │   ├── styles/           token 与基础样式
 │   └── vendor/           klinecharts
-├── scripts/pack.ps1      绿色版打包（裁剪 + 改名）
+├── scripts/pack.ps1      绿色版目录打包（裁剪 + 改名）
+├── electron-builder.*.yml NSIS 安装版 / portable 构建配置
+├── .github/workflows/    tag 触发的发布流水线
 ├── docs/
 │   ├── design/           产品设计稿与 UI 规范
 │   └── dev/              你正在看的这份 + 其他开发文档
@@ -37,7 +39,7 @@ sidetick/
 ├── PanelWindow      173×660，贴边吸附，透明常驻，内容不参与录屏
 ├── DetailWindow     420×540，点卡片弹出，FloatingWindow 子类
 ├── GroupsWindow     400×560，分组管理，FloatingWindow 子类
-└── Tray             托盘菜单：显示/隐藏、钉住、设置、退出
+└── Tray             托盘菜单：显示/隐藏、钉住、检查更新、设置、退出
 ```
 
 `DetailWindow` 和 `GroupsWindow` 的窗口创建、置顶、`setContentProtection`、贴面板落位、`send/hide` 生命周期全部继承自 [`floatingWindow.js`](../../src/main/windows/floatingWindow.js)，子类只写"打开谁、锚在哪"。
@@ -85,7 +87,7 @@ QuoteService.refresh()
 | --- | --- | --- | --- | --- | --- |
 | `tencent` | ✓ | ✓ | — | — | 默认；分时走 `web.ifzq`，1/5/15/30/60 分与五日走 `mkline` / `day/query` |
 | `sina` | ✓ | ✓ | — | ✓ | A 股分时接口已下线，用 5 分钟 K 近似，返回 `granularity:'5m'`；1/5/15/30/60 分可直取 |
-| `eastmoney` | ✓ | ✓ | — | — | `push2` 实时被 TLS 重置，只能取 `trends2` 最后一点（`granularity:'1m'`）；五日用 `ndays=5` |
+| `eastmoney` | ✓ | ✓ | ✓ | — | 板块用 `90.BKxxxx`；`push2` 实时被 TLS 重置，只能取 `trends2` 最后一点（`granularity:'1m'`）；五日用 `ndays=5` |
 | `ths` | ✓ | ✓ | ✓ | — | `hs_` 个股指数 / `bk_` 板块；上证系指数要短码映射；无五日，15 分需合成 |
 
 - `sources.fetchRealtime(source, items)` / `fetchTrend` / `fetchKline` / `fetchFiveDay` 是唯一入口，provider 只负责解析；不支持时抛 `err.code = 'UNSUPPORTED'`。
@@ -100,13 +102,22 @@ QuoteService.refresh()
 
 - 个股：`hs_600519`；深证指数：`hs_399006`；上证系指数用短码：`000001→1A0001`、`000016→1B0016`、`000300→1B0300`、`000688→1B0688`、`000852→1B0852`、`000905→1B0905`。
 - 板块识别：`88xxxx` 之外还认 `BK1184` / `H30690` / `800005` 这几种同花顺客户端代码；`930xxx/931xxx` 归为指数，东财用 `market 2`。
-- 板块（`881/885/886` 开头）用 `bk_881275`，`id: 'board:881275'`，不拼腾讯/东财代码。
+- 板块（`881/885/886` 开头）用 `bk_881275`，`id: 'board:881275'`，同花顺代码；东财对应 `90.BKxxxx`，搜索层会把两边代码互相补齐，行情层按当前源取。
+- 全球指数单独映射：`KS11 → 东财 100.KS11 / 同花顺 gzs_KS11`，`HSI → 100.HSI / hk_HSI`，`DJIA → 100.DJIA / gzs_DJI`，`IXIC → 100.NDX / gzs_IXIC`，`N225 → 100.N225 / gzs_N225`；腾讯/新浪没有的留 `null`。
 - **按名字纠偏**：客户端板块代码和网页 `88xxxx` 不是一套。`ths.codeFor(item)` 先直连原代码校验名字，名字对不上就去 `q.10jqka.com.cn/thshy/`（行业页直接带代码）或 `q.10jqka.com.cn/gn/` + 概念详情页（`<h3>名称<span>88xxxx</span></h3>`）反查，结果缓存 10 分钟；网页是 GBK，必须 `TextDecoder('gbk')` 解码后再匹配名字。
 - 实时 `realhead/{code}/last.js`，字段按编号存：`10` 现价、`6` 昨收、`8/9` 高/低、`264648` 涨跌额、`199112` 涨跌幅。
-- 分时 `time/...` 的列是「时间, 价格, 成交额, 均价, 成交量」，成交量在第 5 列；K 线 `line/.../{01|11|21}`（日/周/月），60 分个股指数用 `52`、板块用 `50`。
+- 分时 `time/...` 的列是「时间, 价格, 成交额, 均价, 成交量」，成交量在第 5 列；K 线 `line/.../{01|11|21}`（日/周/月），60 分普通个股/指数用 `52`、板块和全球指数（`gzs_` / `hk_`）用 `50`。
 - 分钟周期号：1 分 `60`、30 分 `40`；5 分只有板块有（`30`），个股/指数用 1 分合 5 根；15 分没有原生，板块用 5 分合 3 根、其它用 1 分合 15 根。合成时按交易日 + 上午/下午分段，不跨午休。
 - 120 分由 60 分按**同一交易日**两根合一，避免跨午休拼出假 K。
 - 要求 `Referer: q.10jqka.com.cn`；接口偶尔 502，`getPayload` 会重试一次；`800005 A股平均股价` 与 `931787 港股创新药` 取不到（后者只有东财有）。
+
+### 4.3 搜索（searchService.js）
+
+- 入口 `search(keyword, sourceId)`：当前源优先、东财兜底，返回统一候选 `{assetType, market, code, name, exchange, emSecid, thscode, codes}`，最多 8 条。
+- 东财负责通用搜索（`searchapi.eastmoney.com`），同花顺负责板块字典（`thshy/`、`gn/`）；`ths` 源下中文关键词并行查两家，其他源以东财为主再补同花顺板块代码。
+- `keyOf()` 对板块优先用同花顺 `bk_xxxxxx` 做规范键，只有单边代码时用归一化名称；`merge()` 末尾再按名称兜底合一次，避免 `881155` 与 `BK0475` 拆成两条。
+- `panel.addItem()` 保存搜索阶段已解析的 `emSecid` / `thscode` / `codes`，`normalize()` 不再按代码形态二次猜；这是 KOSPI「能搜到、加自选却不支持」的根因修复。
+- 添加自选面板打开时切数据源，渲染层会监听 `config:update` 并用新源重跑当前关键词。
 
 - 轮询节奏跟着交易时段走，收盘后 60s 一次，面板蛰伏时翻倍。
 - 某个源失败不清空数据，只标 `stale`，界面显示离线角标。
@@ -153,12 +164,16 @@ QuoteService.refresh()
 | `ink:luma` | 主 → 面板 | 桌面亮度曲线 |
 | `glass:frame` | 主 → 面板/详情 | 磨砂帧（仅 blur ≥ 5） |
 | `window:action` | 各窗 → 主 | hide / pin / quit / refresh |
+| `update:get-state` / `update:check` / `update:download` / `update:install` / `update:skip` / `update:open-release` | 面板 → 主 | 更新状态与操作 |
+| `update:state` | 主 → 面板 | 更新状态广播 |
 
 ## 9. 构建与自检
 
 ```powershell
-npm start          # 开发运行
-npm run pack       # 绿色版：dist\SideTick-win32-x64\SideTick.exe
+npm start             # 开发运行（更新服务禁用）
+npm run dist          # NSIS 安装版：dist\SideTick-Setup-<version>.exe + latest.yml
+npm run dist:portable # 绿色版：dist\SideTick-<version>-portable.exe
+npm run pack          # 旧式免安装目录：dist\SideTick-win32-x64\SideTick.exe
 ```
 
 `scripts/pack.ps1` 会：复制 Electron 运行时 → 只放 `src`/`renderer`/`package.json` → **语言包只留 zh-CN 与 en-US**（省约 47MB）→ 清掉 demo 包与调试残留 → 改名 `SideTick.exe`，最后打印裁剪前后体积。
@@ -169,7 +184,7 @@ npm run pack       # 绿色版：dist\SideTick-win32-x64\SideTick.exe
 $env:SIDETICK_DEMO='1'; .\node_modules\.bin\electron.cmd .
 ```
 
-会依次截图面板 / 详情 11 个周期 / KDJ / VOL / RSI / BOLL / 设置 / 分组窗到 `%APPDATA%\SideTick\shots\`，并打印 `PANEL INFO`、`DETAIL INFO`。可选开关：`SIDETICK_DEMO_ADD=1`（跑添加自选回归）、`SIDETICK_DEMO_LUMA=<json>`（用指定亮度曲线验收字色翻面）、`SIDETICK_DEMO_LOCK=board:881275`（打开被锁品种详情，验证提示与按钮禁用）、`SIDETICK_DEMO_SWITCH=ths`（在设置里切数据源，验证配置落盘与行情重拉）、`SIDETICK_DEMO_IND=1`（额外留一张 BOLL 叠加截图）。
+会依次截图面板 / 详情 11 个周期 / KDJ / VOL / RSI / BOLL / 设置 / 更新分组 / 分组窗到 `%APPDATA%\SideTick\shots\`，并打印 `PANEL INFO`、`DETAIL INFO`。可选开关：`SIDETICK_DEMO_ADD=1`（跑添加自选回归）、`SIDETICK_DEMO_LUMA=<json>`（用指定亮度曲线验收字色翻面）、`SIDETICK_DEMO_LOCK=board:881275`（打开被锁品种详情，验证提示与按钮禁用）、`SIDETICK_DEMO_SWITCH=ths`（在设置里切数据源，验证配置落盘与行情重拉）、`SIDETICK_DEMO_IND=1`（额外留一张 BOLL 叠加截图）。
 
 ## 10. 改代码时的几个坑
 

@@ -53,6 +53,13 @@ const DEFAULT_CONFIG = {
     boll: [20, 2],
     vol: [5, 10]
   },
+  // 在线更新：只对 NSIS 安装版生效；portable 只保留检查/下载页
+  updates: {
+    autoCheck: true,
+    autoDownload: true,
+    installOnQuit: true,
+    skippedVersion: ''
+  },
   // 分组：watchlist 永远是「当前分组」的镜像，供行情层使用
   activeGroup: 'g1',
   groups: [

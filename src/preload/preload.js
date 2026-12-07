@@ -31,6 +31,13 @@ const CH = {
   GLASS_FRAME: 'glass:frame',
   GROUPS_OPEN: 'groups:open',
   GROUPS_CLOSE: 'groups:close',
+  UPDATE_GET_STATE: 'update:get-state',
+  UPDATE_CHECK: 'update:check',
+  UPDATE_DOWNLOAD: 'update:download',
+  UPDATE_INSTALL: 'update:install',
+  UPDATE_SKIP: 'update:skip',
+  UPDATE_OPEN_RELEASE: 'update:open-release',
+  UPDATE_STATE: 'update:state',
   INK_LUMA: 'ink:luma'
 };
 
@@ -65,6 +72,17 @@ contextBridge.exposeInMainWorld('sideTick', {
   // 分组
   openGroups: () => ipcRenderer.invoke(CH.GROUPS_OPEN),
   closeGroups: () => ipcRenderer.invoke(CH.GROUPS_CLOSE),
+
+  // 在线更新（NSIS 安装版）；portable 只会打开下载页
+  updates: {
+    getState: () => ipcRenderer.invoke(CH.UPDATE_GET_STATE),
+    check: () => ipcRenderer.invoke(CH.UPDATE_CHECK),
+    download: () => ipcRenderer.invoke(CH.UPDATE_DOWNLOAD),
+    install: () => ipcRenderer.invoke(CH.UPDATE_INSTALL),
+    skip: (version) => ipcRenderer.invoke(CH.UPDATE_SKIP, version),
+    openRelease: () => ipcRenderer.invoke(CH.UPDATE_OPEN_RELEASE),
+    onState: on(CH.UPDATE_STATE)
+  },
 
   // 窗口
   action: (type, payload) => ipcRenderer.invoke(CH.WINDOW_ACTION, type, payload),

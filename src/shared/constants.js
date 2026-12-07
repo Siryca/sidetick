@@ -19,6 +19,13 @@ const CH = {
   TOAST: 'ui:toast',
   GROUPS_OPEN: 'groups:open',
   GROUPS_CLOSE: 'groups:close',
+  UPDATE_GET_STATE: 'update:get-state',
+  UPDATE_CHECK: 'update:check',
+  UPDATE_DOWNLOAD: 'update:download',
+  UPDATE_INSTALL: 'update:install',
+  UPDATE_SKIP: 'update:skip',
+  UPDATE_OPEN_RELEASE: 'update:open-release',
+  UPDATE_STATE: 'update:state',
   INK_LUMA: 'ink:luma'
 };
 

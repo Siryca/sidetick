@@ -25,6 +25,8 @@
 - **分组**：顶部一行 `【分组1】【分组2】… ＋`，点一下换组，`＋` 打开分组管理小窗（新建 / 改名 / 删除分组，逐条删组内自选）
 - **删除自选**：鼠标悬停卡片，右上角浮出 `×`，点掉即从当前组移除
 - **同花顺板块指数**：直接输 `881275`、`885425` 这类 88 开头的板块代码，行情和 K 线都取同花顺自己的源，点位与你手机上看到的一模一样。从同花顺客户端抄来的 `BK1184`、`H30690`、`800005` 也会被认成板块，程序按名字去同花顺行业 / 概念页反查真实 88 代码（`BK1184 人形机器人 → 886069`、`886517 机器人概念 → 885517`），不再拿一个错代码硬请求
+- **一个搜索框找全市场**：默认「东财通用搜索 + 同花顺板块索引」自动组合——当前数据源是同花顺时，中文板块名先查同花顺 `88xxxx`，再用东财补股票 / 指数；切到东财时直接用东财 `90.BKxxxx`，同时反查同花顺代码。输入 `KS11`、`KOSPI`、`银行`、`881155`、`BK1184` 都能落到同一条标的，搜索结果会把两家代码一起带给行情层，不再出现“能搜到、加自选却显示不支持”
+- **在线更新**：NSIS 安装版内置 `electron-updater`，启动 15 秒后自动检查、之后每 6 小时检查一次；设置页可查看版本、检查 / 下载 / 跳过 / 重启安装，托盘也能操作。绿色版不静默自替换，只保留「检查更新 / 打开下载页」
 - **开机自启**：设置里一键开关，写入 `HKCU\...\Run`，只指向打包后的 exe
 - **卡死也看得清**：卡片完全透明、字直接浮在桌面上，程序会按桌面亮度自动在深字/浅字之间切换，复杂壁纸上也不会糊
 
@@ -38,17 +40,36 @@
 cd D:\workspace\sidetick
 npm install        # 若 Electron 二进制下载失败，见下方"常见问题"
 npm start
+npm test           # 离线契约测试：标的解析、搜索结果合并、更新状态机
 ```
 
-**绿色版（免安装）**
+**安装版（支持自动更新，推荐）**
 
 ```powershell
-npm run pack       # 产物：dist\SideTick-win32-x64\SideTick.exe
+npm run dist       # 产物：dist\SideTick-Setup-0.4.0.exe + latest.yml
 ```
 
-双击 `SideTick.exe` 即可运行，不需要 Node 环境。
+安装向导支持自定义安装目录；默认按当前用户安装，选到 `Program Files` 等受保护目录会请求管理员权限。配置仍保存在 `%APPDATA%\SideTick`，升级或重装不会丢失。
 
-**直接下载（只想用、不想构建）**：到 [Releases](https://github.com/Siryca/sidetick/releases/latest) 取 `SideTick-v0.3.0-win32-x64.zip`，解压即用，附 `SHA256SUMS.txt` 校验。
+**绿色版（免安装，不静默自替换）**
+
+```powershell
+npm run dist:portable   # 产物：dist\SideTick-0.4.0-portable.exe
+npm run pack            # 旧式目录绿色包：dist\SideTick-win32-x64\SideTick.exe
+```
+
+双击 exe 即可运行，不需要 Node 环境。绿色版只提供「检查更新 → 打开下载页」，升级时下载新的安装版或绿色包覆盖即可。
+
+**直接下载（只想用、不想构建）**：到 [Releases](https://github.com/Siryca/sidetick/releases/latest) 取 `SideTick-Setup-0.4.0.exe`，或绿色包 `SideTick-0.4.0-portable.exe`；附 `SHA256SUMS.txt` 校验。
+
+**发布新版本**
+
+```powershell
+npm version patch
+git push --follow-tags
+```
+
+推送 `v*` tag 后 GitHub Actions 自动跑测试、构建 NSIS + portable、发布 Release，并生成 `latest.yml` / blockmap / `SHA256SUMS.txt`。详细流程见 [docs/dev/AUTO-UPDATE.md](docs/dev/AUTO-UPDATE.md)。
 
 **自检模式（开发用）**
 
@@ -73,7 +94,7 @@ $env:SIDETICK_DEMO='1'; npm start
 
 本机实测 `S` / `P` 已被占用，最终落在 `M` / `K`。日志会打印 `[shortcut] toggle=... pin=...`。
 
-托盘菜单里也能完成同样的操作（显示面板 / 钉住 / 设置 / 退出）。
+托盘菜单里也能完成同样的操作（显示面板 / 钉住 / 检查更新 / 设置 / 退出）。
 
 ---
 
@@ -81,18 +102,22 @@ $env:SIDETICK_DEMO='1'; npm start
 
 设置 → 数据 → 数据源，四选一。选中哪家，面板实时行情与详情窗的分时 / K 线就用哪家（期货是唯一例外，见下）：
 
-| 数据源 | 个股 | 指数 | 同花顺板块 | 期货 | 特点 |
+| 数据源 | 个股 | 指数 | 板块 | 期货 | 特点 |
 | --- | --- | --- | --- | --- | --- |
-| 腾讯（默认） | ✓ | ✓ | — | — | 实时、分时、五日、1 / 5 / 15 / 30 / 60 分、日 / 周 / 月 K 齐全，最稳 |
-| 新浪 | ✓ | ✓ | — | ✓ | 个股与指数分时是 5 分钟粒度；1 / 5 / 15 / 30 / 60 分与日周月 K 都有，没有五日 |
-| 东方财富 | ✓ | ✓ | — | — | 实时接口在本网络不可达，取分时最后一点（分钟级）；五日、全部分钟周期与日周月 K 齐全 |
-| 同花顺 | ✓ | ✓ | ✓ | — | 板块只有它有；1 / 5 / 30 / 60 分、日 / 周 / 月 K；没有 15 分（用 5 分合成）、没有五日 |
+| 腾讯（默认） | ✓ | ✓ | — | — | 实时、分时、五日、1 / 5 / 15 / 30 / 60 分、日 / 周 / 月 K 齐全，最稳；没有 KOSPI 和板块 |
+| 新浪 | ✓ | ✓ | — | ✓ | 个股与指数分时是 5 分钟粒度；1 / 5 / 15 / 30 / 60 分与日周月 K 都有，没有五日；没有 KOSPI 和板块 |
+| 东方财富 | ✓ | ✓ | ✓ | — | 板块用 `90.BKxxxx`；实时接口在本网络不可达时取分时最后一点（分钟级）；五日、全部分钟周期与日周月 K 齐全 |
+| 同花顺 | ✓ | ✓ | ✓ | — | 板块 `88xxxx` / `gzs_` 全球指数；1 / 5 / 30 / 60 分、日 / 周 / 月 K；没有 15 分（用 5 分合成）、没有五日 |
 
 - **期货固定走新浪**：四家里只有新浪有期货，所以无论选哪家，期货行情都由新浪提供；设置页说明行与详情窗提示都会写明，不做静默回退
+- **搜索是 auto 模式**：当前数据源优先、东财兜底。`ths` 下中文关键词并行查同花顺板块索引与东财搜索；其他源以东财为主，板块名再反查同花顺 `88xxxx`。最多返回 8 条，切数据源时如果「添加自选」面板开着，会用新源自动重跑当前关键词
+- **搜索结果不再丢源代码**：`addItem` 会把搜索阶段解析出的 `emSecid`、`thscode`、`codes` 一起写进自选，`normalize()` 不再二次猜。KOSPI 在东财是 `100.KS11`、同花顺是 `gzs_KS11`，加进自选后两家都能直接取实时 / 分时 / K 线；腾讯、新浪没有这只，会明确提示切源
+- **板块代码跨源对齐**：同花顺 `银行 881155` 对应东财 `银行Ⅱ 90.BK0475`，同花顺 `人形机器人 886069` 对应东财 `BK1184`；搜索时按名称合并成一条，添加后切换数据源仍能取数。`931787` 港股创新药实际是中证指数 `2.931787`，不是板块
 - **给不了的品种直接锁**：面板卡片压暗、涨跌幅位置显示 `不支持`、鼠标悬停给出原因，点击不进详情；详情窗在图表区中间写明原因，周期 / 指标按钮一并禁用并清掉上一只票的图
 - **切源立即生效**：详情缓存作废、行情全量重拉，不用重启；配置里 `dataSource` 默认 `tencent`
-- 接口清单：腾讯 `qt.gtimg.cn`（实时）、`web.ifzq.gtimg.cn`（分时、日周月 K）、`ifzq.gtimg.cn`（60 分 K）；新浪 `hq.sinajs.cn`、`quotes.sina.cn`；东财 `push2his`（trends2 分时 + kline）；同花顺 `d.10jqka.com.cn`（`hs_` 个股指数、`bk_` 板块，JSONP）
-- 同花顺代码体系是独立的：上证系指数用短码（000001→`1A0001`、000016→`1B0016`、000300→`1B0300`、000905→`1B0905`），深证 399xxx 用原码；中证 930xxx、`830000 A股平均股价` 取不到
+- 接口清单：腾讯 `qt.gtimg.cn`（实时）、`web.ifzq.gtimg.cn`（分时、日周月 K）、`ifzq.gtimg.cn`（60 分 K）；新浪 `hq.sinajs.cn`、`quotes.sina.cn`；东财 `searchapi.eastmoney.com`（搜索）、`push2.eastmoney.com/api/qt/clist/get`（板块枚举）、`push2his`（trends2 分时 + kline）；同花顺 `d.10jqka.com.cn`（`hs_` 个股指数、`bk_` 板块、`gzs_` / `hk_` 全球指数，JSONP）
+- 同花顺代码体系是独立的：上证系指数用短码（000001→`1A0001`、000016→`1B0016`、000300→`1B0300`、000905→`1B0905`），深证 399xxx 用原码；全球指数 `KS11→gzs_KS11`、`HSI→hk_HSI`、`DJIA→gzs_DJI`；中证 930xxx、`830000 A股平均股价` 取不到
+- 同花顺全球指数 60 分钟周期号用 `50`（和板块一致），普通 A 股指数才用 `52`；用错会 502，代码里已按 `gzs_` / `hk_` 前缀分开
 - **五日分时只有腾讯、东财有原生接口**：另外两家点「五日」会明确提示并只锁这一个页签，不影响其它周期
 - **同花顺板块代码会按名字纠偏**：客户端里的 `BK1184`、`H30690`、`800005` 先认成板块，再去同花顺行业 / 概念页按名字反查真实 88 代码（结果缓存 10 分钟），所以 `886517 机器人概念` 会自动落到 `885517`、`881166` 标着"银行"会落到真正的 `881155`。查不到的（如 `800005 A股平均股价`）直接锁并写明原因；`931787 港股创新药` 同花顺、腾讯、新浪都没有，只有东财能取（`2.931787`）
 - 15 分钟线同花顺没有原生接口：板块由 5 分钟按同一交易日 3 根合成，个股 / 指数由 1 分钟合成；个股 5 分钟也没有原生，同样由 1 分钟合成。同花顺年度分钟文件能给到约一个季度（9000–11000 根），不是只画今天几十根
@@ -113,8 +138,8 @@ sidetick/
 │   │   ├── main.js            生命周期、托盘、快捷键、IPC、自启、自检
 │   │   ├── glass.js           桌面抓帧（环境模糊数据源）
 │   │   ├── windows/           panelWindow / floatingWindow（基类）/ detailWindow / groupsWindow
-│   │   ├── services/          行情轮询、详情数据、亮度采样、代码规范化、数据源注册表（sources.js）与四家 provider
-│   │   └── store/             配置读写（原子写 + 分组规整）
+│   │   ├── services/          行情轮询、详情数据、亮度采样、代码规范化、搜索编排（searchService.js）、在线更新（updateService.js）、数据源注册表（sources.js）与四家 provider
+│   │   └── store/             配置读写（原子写 + 分组 / 指标 / 更新开关规整）
 │   ├── preload/preload.js     内联频道常量的安全桥
 │   └── shared/constants.js    频道、周期、窗口尺寸
 ├── renderer/
@@ -126,14 +151,22 @@ sidetick/
 │   └── vendor/                klinecharts 9.8.12 UMD
 ├── docs/
 │   ├── design/                产品设计：DESIGN.md、ui-preview.html、shots/
-│   └── dev/                   开发文档：ARCHITECTURE.md（结构、链路、踩坑）
+│   └── dev/                   开发文档：ARCHITECTURE.md、AUTO-UPDATE.md
 ├── scripts/
-│   ├── pack.ps1               绿色版打包（语言包裁剪 + 改名）
+│   ├── pack.ps1               绿色版目录打包（语言包裁剪 + 改名）
 │   └── probe-*.js             毛玻璃三次探针（可复现）
+├── electron-builder.base.yml  公共打包配置
+├── electron-builder.nsis.yml  NSIS 安装版 + electron-updater
+├── electron-builder.portable.yml 绿色版（关闭静默更新）
+├── .github/workflows/release.yml  tag 发布流水线
+├── test/
+│   ├── symbols.test.js       标的解析离线测试（KOSPI / 板块 / A 股 / 中证）
+│   ├── search-service.test.js 搜索结果合并离线测试（板块双代码 / 全球指数）
+│   └── update-service.test.js 更新状态机离线测试
 └── dist/                      打包产物（不入库）
 ```
 
-程序结构、数据流、IPC 清单、改代码注意事项见 **[docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md)**；设计取舍与视觉规范见 **[docs/design/DESIGN.md](docs/design/DESIGN.md)**。
+程序结构、数据流、IPC 清单、改代码注意事项见 **[docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md)**；设计取舍与视觉规范见 **[docs/design/DESIGN.md](docs/design/DESIGN.md)**；自动更新方案见 **[docs/dev/AUTO-UPDATE.md](docs/dev/AUTO-UPDATE.md)**。
 
 ---
 
@@ -169,7 +202,7 @@ sidetick/
 - `posX` / `posY`：贴边时另一轴的位置（拖拽结束后写回）
 - `launchAtLogin`：开机自启。开启后写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，指向当前 exe；开发模式不写注册表
 - `dataSource`：`tencent` / `sina` / `eastmoney` / `ths`，缺省或写了未知值都按 `tencent`；切换时主进程会清详情缓存并全量重拉行情
-- `groups` / `activeGroup`：自选分组与当前组；`watchlist` 是当前组 `items` 的镜像，给行情层直接用
+- `groups` / `activeGroup`：自选分组与当前组；`watchlist` 是当前组 `items` 的镜像，给行情层直接用。单条自选除 `market/code/name` 外，还可能带 `emSecid`（东财 `100.KS11` / `90.BK0475`）、`thscode`（同花顺 `gzs_KS11` / `bk_881155`）和 `codes`，用于跨数据源还原标的
 - `indicators`：指标参数。`ma` 是最多 8 条的均线周期（想加几条加几条，如 `[5,10,20,60,120,250]`），画在 K 线主图上；`macd` / `kdj` / `rsi` / `boll` / `vol` 依次对应各指标参数，设置页手改后主进程会做范围收敛再广播到详情窗
 - `flash`：涨跌闪烁开关，关掉后价格/涨跌幅照常刷新，只是不闪
 - `version`：配置版本。v0.1.3 把透明度/模糊度换成 0–100 语义，旧配置（`version < 2`）启动时自动迁移；v0.2.3 起旧配置里的单条 `watchlist` 会自动包装成「默认分组」
@@ -177,6 +210,23 @@ sidetick/
 ---
 
 ## 7. 改动记录
+
+### v0.4.0（开发中）
+
+**自动更新 · 统一搜索 · KOSPI 修复 · 板块双代码**
+
+- **新增 NSIS 自动更新**：`electron-updater` + GitHub Releases。启动 15 秒后检查一次，之后每 6 小时检查；默认自动下载、退出时安装，不自动抢焦点重启。设置页新增「软件更新」分组（当前版本、检查 / 下载 / 跳过 / 重启并更新、自动检查 / 自动下载 / 退出时安装开关），托盘同步显示更新状态。
+- **portable 边界**：绿色版不做静默自替换，只允许「检查更新 / 打开下载页」，避免在没有安装器的目录里写坏用户文件。
+- **配置与安全**：新增 `updates` 配置（`autoCheck / autoDownload / installOnQuit / skippedVersion`），兼容老配置自动补默认值；固定 GitHub 更新源、HTTPS、sha512 校验、`allowDowngrade=false`，跳过版本按 semver 比较；日志写 `%APPDATA%\SideTick\logs\update.log`，不删用户配置。
+- **构建与发布**：新增 `electron-builder.base.yml` / `electron-builder.nsis.yml` / `electron-builder.portable.yml`，`npm run dist` 出 NSIS 安装包（安装向导可选择目录），`npm run dist:portable` 出绿色版，`npm run release` 由 GitHub Actions 按 `v*` tag 发布 Setup + portable + `latest.yml` + blockmap + `SHA256SUMS.txt`。
+- **测试**：新增 `test/update-service.test.js`，覆盖开发 / portable 禁用、缺少 updater 时安全禁用、检查 → 下载进度 → 已下载 → 安装、跳过版本、跳过版本后手动下载、自动下载开关、网络错误脱敏；`npm test` 23 条全部通过。
+- **新增 `services/searchService.js`**：搜索从「固定东财」改成 auto 模式——当前数据源优先，东财兜底。`ths` 下中文关键词并行查同花顺板块索引与东财搜索，其他源以东财为主再反查同花顺板块代码；返回统一候选 `{code,name,assetType,exchange,emSecid,thscode,codes}`，最多 8 条。
+- **修复 KOSPI「能搜到、加自选显示不支持」**：搜索阶段东财返回 `KS11 / UniversalIndex / 100.KS11`，但 `addItem` 只存了 `{market,code,name}`，`normalize()` 把 `KS11` 当 A 股拼成 `shKS11`，同花顺又没有这个代码，于是锁死。现在显式维护 `GLOBAL_INDICES`（KS11/DJIA/IXIC/HSI/N225），KOSPI 固定东财 `100.KS11`、同花顺 `gzs_KS11`、腾讯/新浪 `null`，自选保存 `emSecid/thscode/codes`，切换数据源都能取数。
+- **东财板块纳入能力矩阵**：`markets.board` 从 `false` 改为 `true`，板块走 `90.BKxxxx`；同花顺 `881155 银行` 与东财 `BK0475 银行Ⅱ`、同花顺 `886069 人形机器人` 与东财 `BK1184` 在搜索层按名称合并为一条，并互带对方代码。
+- **同花顺板块搜索/纠偏**：新增 `searchBoards()`、`fetchBoardByCode()`，行业页和概念页分别建索引；`normName()` 去掉括号和 `Ⅰ/Ⅱ/Ⅲ` 后缀，`银行Ⅱ` 能落到 `881155`；直接输 `881155` 不再被当名称校验失败，输 `BK1184` 仍按名称反查 `886069`。
+- **搜索源跟随数据源**：添加自选面板打开时切数据源，会用新源自动重跑当前关键词；搜索结果按 `emSecid/thscode/codes` 判重，同一个板块不会因为 `881155` / `BK0475` 两种写法重复添加。
+- **同花顺全球指数 60 分钟**：`gzs_` / `hk_` 的 60 分钟周期号改为 `50`（与板块一致），普通 A 股指数才用 `52`，修掉 `gzs_KS11` 的 502。
+- **测试与验收**：新增 `test/symbols.test.js` 与 `test/search-service.test.js`（共 11 条离线契约：KOSPI、板块双代码、A 股、中证 931787、板块代码识别、两家搜索结果合并），`npm test` 通过；独立 user-data 启动 Electron 实测 `KOSPI` / `银行` / `881155` / `BK1184` 搜索、加自选、切 THS/东财/腾讯取数，以及 THS 板块与 KOSPI 详情 60 分钟。
 
 ### v0.3.0
 

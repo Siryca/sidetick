@@ -46,6 +46,7 @@ class ConfigStore {
         // 分组：老配置没有 groups 时用现有 watchlist 建「默认分组」
         this._normalizeGroups();
         this._normalizeIndicators();
+        this._normalizeUpdates();
       } else {
         this.data = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
         this.save();
@@ -130,6 +131,20 @@ class ConfigStore {
     this.data.indicators = d.indicators;
   }
 
+  /** 更新开关兜底：只接受布尔值，跳过版本只接受稳定 semver，避免脏配置传进 updater */
+  _normalizeUpdates() {
+    const d = this.data;
+    const u = d.updates && typeof d.updates === 'object' ? d.updates : {};
+    const skipped = String(u.skippedVersion == null ? '' : u.skippedVersion).trim().replace(/^v/i, '');
+    d.updates = {
+      autoCheck: u.autoCheck !== false,
+      autoDownload: u.autoDownload !== false,
+      installOnQuit: u.installOnQuit !== false,
+      skippedVersion: /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(skipped) ? skipped : ''
+    };
+    this.data.updates = d.updates;
+  }
+
   patch(partial) {
     const next = { ...partial };
     // 兼容旧调用：直接改 watchlist 时写进当前分组
@@ -143,6 +158,7 @@ class ConfigStore {
     this.data = deepMerge(this.data, next);
     this._normalizeGroups();
     this._normalizeIndicators();
+    this._normalizeUpdates();
     this.save();
     return this.get();
   }

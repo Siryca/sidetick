@@ -1,0 +1,27 @@
+# NSIS 安装版：electron-updater 的主分发形态
+extends: ./electron-builder.base.yml
+
+extraMetadata:
+  autoUpdate: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  # 安装向导模式：允许用户选择安装目录（oneClick 必须为 false）
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  selectPerMachineByDefault: false
+  # 选到 Program Files 等受保护目录时允许触发 UAC
+  allowElevation: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  artifactName: SideTick-Setup-${version}.${ext}
+  # 安装完成后由 electron-updater 负责校验并启动新版本
+  differentialPackage: true

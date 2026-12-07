@@ -1,0 +1,26 @@
+# SideTick 公共打包配置
+# 具体分发形态由 electron-builder.nsis.yml / electron-builder.portable.yml 覆盖。
+appId: com.siryca.sidetick
+productName: SideTick
+copyright: Copyright © 2026 Siryca
+
+directories:
+  output: dist
+  buildResources: build
+
+# 运行时只需要主进程、preload、渲染层和 package.json；
+# electron-builder 会自动带上生产依赖（klinecharts / electron-updater）。
+files:
+  - src/**/*
+  - renderer/**/*
+  - package.json
+  - "!**/*.map"
+
+asar: true
+compression: maximum
+
+publish:
+  provider: github
+  owner: Siryca
+  repo: sidetick
+  releaseType: release
