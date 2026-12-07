@@ -46,7 +46,7 @@ npm test           # 离线契约测试：标的解析、搜索结果合并、�
 **安装版（支持自动更新，推荐）**
 
 ```powershell
-npm run dist       # 产物：dist\SideTick-Setup-0.4.0.exe + latest.yml
+npm run dist       # 产物：dist\SideTick-Setup-0.4.1.exe + latest.yml
 ```
 
 安装向导支持自定义安装目录；默认按当前用户安装，选到 `Program Files` 等受保护目录会请求管理员权限。配置仍保存在 `%APPDATA%\SideTick`，升级或重装不会丢失。
@@ -54,13 +54,13 @@ npm run dist       # 产物：dist\SideTick-Setup-0.4.0.exe + latest.yml
 **绿色版（免安装，不静默自替换）**
 
 ```powershell
-npm run dist:portable   # 产物：dist\SideTick-0.4.0-portable.exe
+npm run dist:portable   # 产物：dist\SideTick-0.4.1-portable.exe
 npm run pack            # 旧式目录绿色包：dist\SideTick-win32-x64\SideTick.exe
 ```
 
 双击 exe 即可运行，不需要 Node 环境。绿色版只提供「检查更新 → 打开下载页」，升级时下载新的安装版或绿色包覆盖即可。
 
-**直接下载（只想用、不想构建）**：到 [Releases](https://github.com/Siryca/sidetick/releases/latest) 取 `SideTick-Setup-0.4.0.exe`，或绿色包 `SideTick-0.4.0-portable.exe`；附 `SHA256SUMS.txt` 校验。
+**直接下载（只想用、不想构建）**：到 [Releases](https://github.com/Siryca/sidetick/releases/latest) 取 `SideTick-Setup-0.4.1.exe`，或绿色包 `SideTick-0.4.1-portable.exe`；附 `SHA256SUMS.txt` 校验。
 
 **发布新版本**
 
@@ -210,6 +210,14 @@ sidetick/
 ---
 
 ## 7. 改动记录
+
+### v0.4.1（2026-12-07 发布）
+
+**K 线详情指标切换栏回归**
+
+- 详情窗的 K 线（1 / 5 / 15 / 30 / 60 / 120 分、日 / 周 / 月）不再隐藏指标切换栏，可直接在 K 线视图切换 MACD / KDJ / VOL / RSI；BOLL 仍在主图叠加。
+- 分时 / 五日沿用原自绘副图；K 线使用 KLineCharts 自带副图，切换指标时保留当前周期与图表数据。
+- 修复“只有分时能看到指标按钮、K 线看不到切换入口”的体验问题。
 
 ### v0.4.0（2026-12-07 发布）
 
